@@ -589,11 +589,14 @@ onMounted(() => {
 .terminal-container {
   position: relative;
   display: inline-block;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* Terminal Window */
 .terminal-window {
-  width: 420px;
+  width: min(420px, 100%);
+  max-width: 100%;
   background: linear-gradient(145deg, #1e293b 0%, #0f172a 100%);
   border-radius: 14px;
   box-shadow:
@@ -654,6 +657,7 @@ onMounted(() => {
   font-family: ui-monospace, 'Fira Code', monospace;
   font-size: 14px;
   line-height: 2;
+  overflow-x: auto;
 }
 
 .code-line {

@@ -89,7 +89,7 @@ func TestGatewaySnapshotNodeProcess(t *testing.T) {
 		// DB is only a Ping mock. The account repositories are deliberately nil:
 		// a reader fallback cannot accidentally contact any SQL service.
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/readyz" && !lifecycle.isDraining() {
+			if r.URL.Path == "/readyz" && !lifecycle.isUnavailable() {
 				mock.ExpectPing()
 			}
 			handler.ServeHTTP(w, r)
@@ -110,7 +110,7 @@ func TestGatewaySnapshotNodeProcess(t *testing.T) {
 		var err error
 		switch {
 		case role == "publisher" && op == "publish":
-			err = cache.SetSnapshot(ctx, bucket, token, []service.Account{{ID: 7, Platform: service.PlatformOpenAI}})
+			err = cache.SetSnapshot(ctx, bucket, token, []service.Account{{ID: 7, Platform: service.PlatformOpenAI, Status: service.StatusActive, Schedulable: true}})
 		case role == "publisher" && op == "retire":
 			err = cache.RetireBucket(ctx, bucket)
 		case role == "publisher" && op == "reopen":

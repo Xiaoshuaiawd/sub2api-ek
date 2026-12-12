@@ -82,14 +82,9 @@ func writeOpenCodeUnsupportedModelError(c *gin.Context, isAnthropic bool, model 
 	msg := fmt.Sprintf("Model '%s' is not supported on OpenCode standard gateway (gemini models require Google SDK endpoint, jev models require System One endpoint)", model)
 	if c != nil {
 		if isAnthropic {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"type": "error",
-				"error": gin.H{
-					"type":    "invalid_request_error",
-					"message": msg,
-				},
-			})
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", msg)
 		} else {
+			MarkResponseCommitted(c)
 			c.JSON(http.StatusBadRequest, gin.H{
 				"error": gin.H{
 					"type":    "invalid_request_error",
@@ -367,7 +362,7 @@ func (a *Account) IsOpenCodeGoPlan() bool {
 }
 
 func (a *Account) IsMultiProtocolAPIKey() bool {
-	return a != nil && IsMultiProtocolAPIKeyProvider(a.Platform)
+	return a != nil && (IsMultiProtocolAPIKeyProvider(a.Platform) || a.UsesGeminiUpstreamBridge())
 }
 
 // openCodeGoQuotaURL 根据 base_url 解析 OpenCode Go 额度端点。

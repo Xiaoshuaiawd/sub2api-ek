@@ -1,6 +1,7 @@
 <template>
   <AppLayout>
     <div class="mx-auto max-w-6xl space-y-6">
+      <div><h1 class="text-2xl font-bold">{{ t('admin.settings.title') }}</h1><p class="mt-1 text-gray-500">{{ t('admin.settings.description') }}</p></div>
       <!-- Loading State -->
       <div v-if="loading" class="flex items-center justify-center py-12">
         <div
@@ -19,6 +20,7 @@
           >
             <div class="settings-tabs">
               <template v-for="tab in settingsTabs" :key="tab.key">
+                <NewFeatureBadge v-if="tab.key === 'appearance'" :notice-id="NEW_FEATURE_NOTICES.customerThemes" :user-id="authStore.user?.id" class="settings-tab-badge" />
                 <button
                   :id="`settings-tab-${tab.key}`"
                   type="button"
@@ -39,6 +41,25 @@
                     t(`admin.settings.tabs.${tab.key}`)
                   }}</span>
                 </button>
+                <NewFeatureBadge v-if="tab.key === 'features'" :notice-id="NEW_FEATURE_NOTICES.errorRequestInsights" :user-id="authStore.user?.id" class="settings-tab-badge" />
+                <NewFeatureBadge
+                  v-if="tab.key === 'features'"
+                  data-notice="api-key-multi-group" :notice-id="NEW_FEATURE_NOTICES.apiKeyMultiGroupPolicy"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'email'"
+                  :notice-id="NEW_FEATURE_NOTICES.resendEmailProvider"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'security'"
+                  :notice-id="NEW_FEATURE_NOTICES.qqConnectLogin"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
                 <NewFeatureBadge
                   v-if="tab.key === 'features'"
                   :notice-id="NEW_FEATURE_NOTICES.protocolFeatureSwitches"
@@ -46,14 +67,20 @@
                   class="settings-tab-badge"
                 />
                 <NewFeatureBadge
-                  v-if="tab.key === 'email'"
-                  :notice-id="NEW_FEATURE_NOTICES.balanceForecast"
+                  v-if="tab.key === 'gateway'"
+                  :notice-id="NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory"
                   :user-id="authStore.user?.id"
                   class="settings-tab-badge"
                 />
                 <NewFeatureBadge
                   v-if="tab.key === 'gateway'"
                   :notice-id="NEW_FEATURE_NOTICES.deepSeekSearch"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'gateway'"
+                  :notice-id="NEW_FEATURE_NOTICES.exaSearch"
                   :user-id="authStore.user?.id"
                   class="settings-tab-badge"
                 />
@@ -3559,6 +3586,61 @@
             </div>
           </div>
 
+          <div class="card">
+            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <h2 id="settings-section-qq-connect" tabindex="-1" class="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.qqConnect.title") }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.qqConnectLogin" :user-id="authStore.user?.id" />
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                {{ t("admin.settings.qqConnect.description") }}
+              </p>
+            </div>
+            <div class="space-y-4 p-6">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-900 dark:text-white">
+                  {{ t("admin.settings.qqConnect.enable") }}
+                </span>
+                <Toggle v-model="form.qq_connect_enabled" :aria-label="t('admin.settings.qqConnect.enable')" />
+              </div>
+              <div v-if="form.qq_connect_enabled" class="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label for="qq-connect-app-id" class="input-label">{{ t("admin.settings.qqConnect.appId") }}</label>
+                  <input id="qq-connect-app-id" v-model.trim="form.qq_connect_app_id" type="text" class="input" />
+                </div>
+                <div>
+                  <label for="qq-connect-app-key" class="input-label">{{ t("admin.settings.qqConnect.appKey") }}</label>
+                  <input
+                    id="qq-connect-app-key"
+                    v-model.trim="form.qq_connect_app_key"
+                    type="password"
+                    class="input"
+                    autocomplete="new-password"
+                    :placeholder="form.qq_connect_app_key_configured ? t('admin.settings.qqConnect.appKeyConfigured') : ''"
+                    :aria-describedby="form.qq_connect_app_key_configured ? 'qq-connect-app-key-hint' : undefined"
+                  />
+                  <p v-if="form.qq_connect_app_key_configured" id="qq-connect-app-key-hint" class="input-hint">
+                    {{ t("admin.settings.qqConnect.appKeyHint") }}
+                  </p>
+                </div>
+                <div class="md:col-span-2">
+                  <label for="qq-connect-redirect-url" class="input-label">{{ t("admin.settings.qqConnect.redirectUrl") }}</label>
+                  <input
+                    id="qq-connect-redirect-url"
+                    v-model.trim="form.qq_connect_redirect_url"
+                    type="url"
+                    class="input"
+                    :placeholder="qqRedirectUrlSuggestion"
+                    aria-describedby="qq-connect-redirect-url-hint"
+                  />
+                  <p id="qq-connect-redirect-url-hint" class="input-hint">
+                    {{ t("admin.settings.qqConnect.redirectUrlHint", { url: qqRedirectUrlSuggestion }) }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Generic OIDC OAuth 登录 -->
           <div class="card">
             <div
@@ -4652,9 +4734,8 @@
             <div class="p-6 space-y-4">
                 <RequestTimezoneSettings v-model="form.openai_request_timezone_enabled" v-model:auto="form.openai_request_timezone_auto" />
                 <div class="rounded-lg border border-gray-200 p-4 dark:border-dark-600" data-testid="codex-management-links">
-                  <p class="text-sm text-gray-500 dark:text-gray-400">{{ localText('自动打票、模型与票据策略在「打票全流程」管理；采票出口、订阅与节点在「IP 管理」管理。', 'Manage automatic harvesting, models and ticket policies in Harvest Flow; manage exits, subscriptions and nodes in IP Management.') }}</p>
+                  <p class="text-sm text-gray-500 dark:text-gray-400">{{ localText('采票出口、订阅与节点在「IP 管理」管理。', 'Manage exits, subscriptions and nodes in IP Management.') }}</p>
                   <div class="mt-3 flex flex-wrap gap-2">
-                    <router-link to="/admin/harvest-flow" class="btn btn-secondary btn-sm">{{ t('nav.harvestFlow') }}</router-link>
                     <router-link to="/admin/proxies#harvest" class="btn btn-secondary btn-sm">{{ localText('IP 管理', 'IP Management') }}</router-link>
                   </div>
                 </div>
@@ -4903,9 +4984,13 @@
             >
               <h2 id="settings-section-upstream-billing-probe" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
                 {{ t("admin.settings.upstreamBillingProbe.title") }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.upstreamBalanceRecovery" :user-id="authStore.user?.id" class="ml-2 align-middle" />
               </h2>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 {{ t("admin.settings.upstreamBillingProbe.description") }}
+              </p>
+              <p class="mt-2 text-sm text-gray-500 dark:text-gray-400" data-testid="upstream-balance-recovery-hint">
+                {{ t("admin.settings.upstreamBillingProbe.balanceRecoveryHint") }}
               </p>
             </div>
             <div class="space-y-5 p-6">
@@ -5527,6 +5612,15 @@
                   />
                 </div>
 
+              <EncryptedHistory409Settings
+                v-model="form.openai_409_omit_encrypted_history_enabled"
+                :user-id="authStore.user?.id"
+              />
+              <EncryptedHistory400Settings
+                v-model="form.openai_400_omit_encrypted_history_enabled"
+                :user-id="authStore.user?.id"
+              />
+
               <!-- OpenAI Responses 首 token 统计 -->
               <div class="border-b border-gray-100 pb-5 dark:border-dark-700 md:col-span-2">
                 <label
@@ -6103,6 +6197,7 @@
                   {{ t("admin.settings.webSearchEmulation.title") }}
                 </h2>
                 <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.deepSeekSearch" :user-id="authStore.user?.id" />
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.exaSearch" :user-id="authStore.user?.id" />
               </div>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 {{ t("admin.settings.webSearchEmulation.description") }}
@@ -6179,6 +6274,7 @@
                           { value: 'brave', label: 'Brave Search' },
                           { value: 'tavily', label: 'Tavily' },
                           { value: 'deepseek', label: 'DeepSeek' },
+                          { value: 'exa', label: 'Exa' },
                         ]"
                         class="w-36"
                         @click.stop
@@ -6186,6 +6282,12 @@
                       <NewFeatureBadge
                         v-if="provider.type === 'deepseek'"
                         :notice-id="NEW_FEATURE_NOTICES.deepSeekSearch"
+                        :user-id="authStore.user?.id"
+                        @click.stop
+                      />
+                      <NewFeatureBadge
+                        v-if="provider.type === 'exa'"
+                        :notice-id="NEW_FEATURE_NOTICES.exaSearch"
                         :user-id="authStore.user?.id"
                         @click.stop
                       />
@@ -7473,7 +7575,22 @@
 
         <!-- Tab: Features (功能开关) -->
         <div v-show="activeTab === 'features'" class="space-y-6">
+          <ErrorRequestSettings v-model="form.error_requests_balance_mode" :user-id="authStore.user?.id" />
         <SmartOpsSidebarSettings v-model="form.smart_ops_hidden_menu_items" />
+        <GroupQualityRoutingSettings v-model="form.api_key_group_quality_routing_enabled" :multi-group-enabled="form.api_key_multi_group_enabled" :user-id="authStore.user?.id" />
+        <div class="card" data-testid="api-key-multi-group-settings">
+          <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+            <h2 id="settings-section-api-key-multi-group" tabindex="-1" class="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-white">
+              {{ t('admin.settings.features.apiKeyMultiGroup.title') }}
+              <NewFeatureBadge data-notice="api-key-multi-group" :notice-id="NEW_FEATURE_NOTICES.apiKeyMultiGroupPolicy" :user-id="authStore.user?.id" />
+            </h2>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.apiKeyMultiGroup.description') }}</p>
+          </div>
+          <div class="flex items-center justify-between gap-4 p-6">
+            <label for="api-key-multi-group-enabled" class="font-medium text-gray-900 dark:text-white">{{ t('admin.settings.features.apiKeyMultiGroup.enabled') }}</label>
+            <Toggle id="api-key-multi-group-enabled" v-model="form.api_key_multi_group_enabled" />
+          </div>
+        </div>
         <div class="card" data-testid="protocol-feature-switches">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
             <h2 class="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-white">
@@ -7841,6 +7958,17 @@
               <Toggle v-model="form.model_plaza_require_auth" />
             </div>
 
+            <ModelPlazaCurrencySettings v-if="form.model_plaza_enabled" v-model="form.model_plaza_currency" />
+            <div v-if="form.model_plaza_enabled">
+              <label for="plaza-exchange-rate" class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                {{ t('admin.settings.features.modelPlaza.displayExchangeRate') }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.modelPlazaCurrency" :user-id="authStore.user?.id" />
+              </label>
+              <p id="plaza-exchange-rate-help" class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.modelPlaza.displayExchangeRateHint') }}</p>
+              <input id="plaza-exchange-rate" v-model.number="form.model_plaza_usd_to_cny_rate" type="number" min="0.000001" step="any" required
+                aria-describedby="plaza-exchange-rate-help" class="input mt-2 max-w-xs" />
+            </div>
+
             <div v-if="form.model_plaza_enabled">
               <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 {{ t('admin.settings.features.modelPlaza.priceDescription') }}
@@ -8114,6 +8242,14 @@
             </p>
           </div>
           <div class="space-y-5 p-6">
+            <div class="flex items-center justify-between gap-4 rounded-lg border border-primary-200 bg-primary-50/60 p-4 dark:border-primary-900/40 dark:bg-primary-900/10">
+              <div>
+                <label class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.settings.features.affiliate.agentReseller') }}</label>
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.agentReseller" :user-id="authStore.user?.id" class="ml-2 align-middle" />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.settings.features.affiliate.agentResellerHint') }}</p>
+              </div>
+              <Toggle v-model="form.agent_reseller_enabled" />
+            </div>
             <div class="flex items-center justify-between">
               <div>
                 <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -8737,6 +8873,7 @@
                     <div class="relative">
                       <input
                         :value="form.payment_recharge_fee_rate ?? ''"
+                        data-testid="payment-global-fee-rate"
                         @input="
                           form.payment_recharge_fee_rate = Math.min(
                             100,
@@ -8997,6 +9134,16 @@
                         {{ pt.label }}
                       </button>
                       <NewFeatureBadge
+                        v-if="pt.value === 'binance_pay'"
+                        :notice-id="NEW_FEATURE_NOTICES.binanceUIDPayment"
+                        :user-id="authStore.user?.id"
+                      />
+                      <NewFeatureBadge
+                        v-if="pt.value === 'okx_pay'"
+                        :notice-id="NEW_FEATURE_NOTICES.okxUIDPayment"
+                        :user-id="authStore.user?.id"
+                      />
+                      <NewFeatureBadge
                         v-if="pt.value === 'bepusdt'"
                         :notice-id="NEW_FEATURE_NOTICES.bepusdtPayment"
                         :user-id="authStore.user?.id"
@@ -9070,6 +9217,11 @@
           />
 
           <!-- Provider Management -->
+          <BinanceUIDRateSettings
+            v-if="form.payment_enabled && (form.payment_enabled_types.includes('binance_pay') || form.payment_enabled_types.includes('okx_pay'))"
+            :user-id="authStore.user?.id"
+            :notice-id="form.payment_enabled_types.includes('okx_pay') ? NEW_FEATURE_NOTICES.okxUIDPayment : NEW_FEATURE_NOTICES.binanceUIDPayment"
+          />
           <BEpusdtManager
             v-if="form.payment_enabled && form.payment_enabled_types.includes('bepusdt')"
             :user-id="authStore.user?.id"
@@ -9077,6 +9229,7 @@
           <PaymentProviderList
             v-if="form.payment_enabled"
             :providers="providers"
+            :global-fee-rate="savedPaymentFeeRate"
             :loading="providersLoading"
             :can-create="hasAnyPaymentTypeEnabled"
             :enabled-payment-types="form.payment_enabled_types"
@@ -9115,7 +9268,7 @@
             </div>
           </div>
 
-          <!-- SMTP Settings - Only show when email verification is enabled -->
+          <!-- Email provider settings - Only show when email verification is enabled -->
           <div v-if="form.email_verify_enabled" class="card">
             <div
               class="flex items-center justify-between border-b border-gray-100 px-6 py-4 dark:border-dark-700"
@@ -9124,11 +9277,17 @@
                 <h2 id="settings-section-smtp" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
                   {{ t("admin.settings.smtp.title") }}
                 </h2>
+                <NewFeatureBadge
+                  :notice-id="NEW_FEATURE_NOTICES.resendEmailProvider"
+                  :user-id="authStore.user?.id"
+                  class="mt-2"
+                />
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.smtp.description") }}
                 </p>
               </div>
               <button
+                v-if="form.email_provider === 'smtp'"
                 type="button"
                 @click="testSmtpConnection"
                 :disabled="testingSmtp || loadFailed"
@@ -9160,10 +9319,49 @@
                     : t("admin.settings.smtp.testConnection")
                 }}
               </button>
+              <button
+                v-else
+                type="button"
+                @click="sendTestEmail"
+                :disabled="sendingTestEmail || loadFailed"
+                class="btn btn-secondary btn-sm"
+              >
+                {{ sendingTestEmail ? t("admin.settings.testEmail.sending") : t("admin.settings.testEmail.sendTestEmail") }}
+              </button>
             </div>
             <div class="space-y-6 p-6">
+              <div>
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.smtp.provider") }}
+                </label>
+                <select v-model="form.email_provider" class="input" data-testid="email-provider-select">
+                  <option value="smtp">SMTP</option>
+                  <option value="resend">Resend</option>
+                </select>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ form.email_provider === 'resend' ? t("admin.settings.smtp.resendHint") : t("admin.settings.smtp.smtpHint") }}
+                </p>
+              </div>
+              <div v-if="form.email_provider === 'resend'">
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.smtp.resendAPIKey") }}
+                </label>
+                <input
+                  v-model="form.resend_api_key"
+                  type="password"
+                  class="input"
+                  autocomplete="new-password"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  data-testid="resend-api-key"
+                  :placeholder="form.resend_api_key_configured ? t('admin.settings.smtp.resendKeyConfiguredPlaceholder') : t('admin.settings.smtp.resendKeyPlaceholder')"
+                />
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ form.resend_api_key_configured ? t("admin.settings.smtp.resendKeyConfiguredHint") : t("admin.settings.smtp.resendKeyHint") }}
+                </p>
+              </div>
               <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -9176,7 +9374,7 @@
                     :placeholder="t('admin.settings.smtp.hostPlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -9191,7 +9389,7 @@
                     :placeholder="t('admin.settings.smtp.portPlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -9204,7 +9402,7 @@
                     :placeholder="t('admin.settings.smtp.usernamePlaceholder')"
                   />
                 </div>
-                <div>
+                <div v-if="form.email_provider === 'smtp'">
                   <label
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
@@ -9262,7 +9460,7 @@
               </div>
 
               <!-- Use TLS Toggle -->
-              <div
+              <div v-if="form.email_provider === 'smtp'"
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <div>
@@ -9375,13 +9573,6 @@
           </div>
 
           <EmailTemplateEditor />
-
-          <BalanceForecastSettings
-            v-model:enabled="form.balance_forecast_enabled"
-            v-model:threshold-hours="form.balance_forecast_threshold_hours"
-            v-model:max-notifications="form.balance_forecast_max_notifications"
-            :user-id="authStore.user?.id"
-          />
 
           <!-- Balance Low Notification -->
           <div class="card">
@@ -9526,8 +9717,14 @@
           <BackupSettings />
         </div>
 
+        <!-- Tab: Appearance (site theme; the panel loads and saves on its own) -->
+        <div v-if="activeTab === 'appearance'" id="settings-section-site-theme-title" data-testid="settings-appearance">
+          <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.customerThemes" :user-id="authStore.user?.id" />
+          <ThemeCustomizer />
+        </div>
+
         <!-- Save dock — sticky so long tabs never require scrolling to the end -->
-        <div v-show="activeTab !== 'backup'" class="settings-save-dock">
+        <div v-show="activeTab !== 'backup' && activeTab !== 'appearance'" class="settings-save-dock">
           <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.settingsSaveDock" :user-id="authStore.user?.id" />
           <button
             type="submit"
@@ -9569,6 +9766,7 @@
         :show="showProviderDialog"
         :saving="providerSaving"
         :editing="editingProvider"
+        :global-fee-rate="savedPaymentFeeRate"
         :all-key-options="providerKeyOptions"
         :enabled-key-options="enabledProviderKeyOptions"
         :all-payment-types="allPaymentTypes"
@@ -9602,6 +9800,10 @@
 </template>
 
 <script setup lang="ts">
+import ModelPlazaCurrencySettings from '@/components/settings/ModelPlazaCurrencySettings.vue'
+import { defaultPlazaCurrencySettings } from '@/utils/plazaCurrency'
+import EncryptedHistory409Settings from "@/components/settings/EncryptedHistory409Settings.vue";
+import EncryptedHistory400Settings from "@/components/settings/EncryptedHistory400Settings.vue";
 import { excelBPSImageLimits } from "@/utils/excelBPSImageLimits";
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
@@ -9663,6 +9865,7 @@ import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
 import BEpusdtManager from "@/components/payment/BEpusdtManager.vue";
+import BinanceUIDRateSettings from "@/components/payment/BinanceUIDRateSettings.vue";
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import RequestTimezoneSettings from "@/components/settings/RequestTimezoneSettings.vue";
@@ -9672,6 +9875,7 @@ import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import ServerlessSettings from "@/components/settings/ServerlessSettings.vue";
+import ThemeCustomizer from "@/components/admin/theme/ThemeCustomizer.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
 import RechargeBonusTierEditor from "@/components/admin/settings/RechargeBonusTierEditor.vue";
 import {
@@ -9696,8 +9900,9 @@ import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiErro
 import { useAppStore, useAuthStore } from "@/stores";
 import { formatBalanceRechargeMultiplier } from "@/utils/rechargeBonus";
 import { useAdminSettingsStore } from "@/stores/adminSettings";
-import BalanceForecastSettings from "@/components/settings/BalanceForecastSettings.vue";
+import GroupQualityRoutingSettings from "@/components/admin/GroupQualityRoutingSettings.vue";
 import SmartOpsSidebarSettings from "@/components/settings/SmartOpsSidebarSettings.vue";
+import ErrorRequestSettings from '@/components/settings/ErrorRequestSettings.vue';
 import NewFeatureBadge from "@/components/common/NewFeatureBadge.vue";
 import GroupSelector from "@/components/common/GroupSelector.vue";
 import { NEW_FEATURE_NOTICES } from "@/constants/newFeatureNotices";
@@ -9745,6 +9950,7 @@ const loadFailed = ref(false);
 const { activeTab, selectSettingsTab } = useSettingsNavigation(loading, loadFailed);
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
+  { key: "appearance" as SettingsTab, icon: "sun" as const },
   { key: "agreement" as SettingsTab, icon: "document" as const },
   { key: "features" as SettingsTab, icon: "bolt" as const },
   { key: "security" as SettingsTab, icon: "shield" as const },
@@ -9901,7 +10107,7 @@ const rectifierForm = reactive({
   enabled: true,
   thinking_signature_enabled: true,
   thinking_budget_enabled: true,
-  apikey_signature_enabled: false,
+  apikey_signature_enabled: true,
   apikey_signature_patterns: [] as string[],
 });
 
@@ -10366,10 +10572,13 @@ type SettingsForm = Omit<
   | "openai_oauth_scheduling_rate_multiplier"
 > & {
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
+  api_key_multi_group_enabled: boolean;
+  api_key_group_quality_routing_enabled: boolean;
   channel_monitor_hide_throughput: boolean;
   channel_monitor_show_quota: boolean;
   channel_monitor_hide_user_ranking: boolean;
   smtp_password: string;
+  resend_api_key: string;
   turnstile_secret_key: string;
   tencent_captcha_app_secret_key: string;
   tencent_captcha_cloud_secret_id: string;
@@ -10377,6 +10586,7 @@ type SettingsForm = Omit<
   aliyun_captcha_access_key_secret: string;
   linuxdo_connect_client_secret: string;
   dingtalk_connect_client_secret: string;
+  qq_connect_app_key: string;
   wechat_connect_app_secret: string;
   wechat_connect_open_app_secret: string;
   wechat_connect_mp_app_secret: string;
@@ -10528,6 +10738,9 @@ const form = reactive<SettingsForm>({
   }>,
   frontend_url: "",
   smtp_host: "",
+  email_provider: "smtp",
+  resend_api_key: "",
+  resend_api_key_configured: false,
   smtp_port: 587,
   smtp_username: "",
   smtp_password: "",
@@ -10564,6 +10777,12 @@ const form = reactive<SettingsForm>({
   linuxdo_connect_client_secret: "",
   linuxdo_connect_client_secret_configured: false,
   linuxdo_connect_redirect_url: "",
+  // QQ Connect OAuth 登录
+  qq_connect_enabled: false,
+  qq_connect_app_id: "",
+  qq_connect_app_key: "",
+  qq_connect_app_key_configured: false,
+  qq_connect_redirect_url: "",
   // DingTalk Connect OAuth 登录
   dingtalk_connect_enabled: false,
   dingtalk_connect_client_id: "",
@@ -10649,6 +10868,8 @@ const form = reactive<SettingsForm>({
   grok_cross_client_model_map_enabled: false,
   grok_default_base_url_mode: "cli",
   grok_video_source_url_enabled: false,
+  openai_409_omit_encrypted_history_enabled: false,
+  openai_400_omit_encrypted_history_enabled: false,
   // Identity patch (Claude -> Gemini)
   enable_identity_patch: true,
   identity_patch_prompt: "",
@@ -10709,9 +10930,6 @@ const form = reactive<SettingsForm>({
   codex_cli_only_allow_app_server_clients: false,
   codex_cli_only_engine_fingerprint_signals: "",
   // 余额、订阅到期与账号限额通知
-  balance_forecast_enabled: false,
-  balance_forecast_threshold_hours: 12,
-  balance_forecast_max_notifications: 3,
   balance_low_notify_enabled: false,
   balance_low_notify_threshold: 0,
   balance_low_notify_recharge_url: "",
@@ -10729,10 +10947,14 @@ const form = reactive<SettingsForm>({
   available_channels_enabled: false,
   // Subscription feature switch (user sidebar "My Subscriptions" entry)
   subscription_enabled: true,
+  api_key_multi_group_enabled: true,
+  api_key_group_quality_routing_enabled: false,
   // Model Plaza feature switches + description
   model_plaza_enabled: false,
   model_plaza_require_auth: false,
   model_plaza_description: '',
+  model_plaza_usd_to_cny_rate: 7,
+  model_plaza_currency: defaultPlazaCurrencySettings(),
   // Plugin management menu visibility; plugin runtime is unaffected.
   plugin_management_enabled: false,
   // Support tickets (网站工单) switch + form config
@@ -10740,7 +10962,9 @@ const form = reactive<SettingsForm>({
   support_ticket_config: { categories: [] as string[], max_open_per_user: 5, notice: '' },
   // Affiliate (邀请返利) feature switch
   affiliate_enabled: false,
+  agent_reseller_enabled: false,
   // Allow user view error requests
+  error_requests_balance_mode: 'hide' as 'hide' | 'collapse',
   allow_user_view_error_requests: false,
   // 使用详情中长上下文计费 x2 徽标展示（默认开启）
   usage_show_long_context_badge: true,
@@ -11416,6 +11640,8 @@ function buildApiCallbackUrl(path: string): string {
   return `${apiRoot}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+const qqRedirectUrlSuggestion = computed(() => buildApiCallbackUrl("/auth/oauth/qq/callback"));
+
 // LinuxDo OAuth redirect URL suggestion
 const linuxdoRedirectUrlSuggestion = computed(() => {
   return buildApiCallbackUrl("/auth/oauth/linuxdo/callback");
@@ -11746,9 +11972,7 @@ async function loadSettings() {
   loadFailed.value = false;
   try {
     const settings = await adminAPI.settings.getSettings();
-    settings.balance_forecast_enabled ??= false;
-    settings.balance_forecast_threshold_hours ??= 12;
-    settings.balance_forecast_max_notifications ??= 3;
+    savedPaymentFeeRate.value = settings.payment_recharge_fee_rate ?? 0;
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
@@ -11797,6 +12021,8 @@ async function loadSettings() {
     form.channel_monitor_hide_user_ranking = Boolean(
       settings.channel_monitor_hide_user_ranking
     );
+    form.api_key_group_quality_routing_enabled = settings.api_key_group_quality_routing_enabled === true;
+    form.api_key_multi_group_enabled = settings.api_key_multi_group_enabled !== false;
     form.excel_bps_enabled = settings.excel_bps_enabled !== false;
     form.prism_browser_enabled = Boolean(settings.prism_browser_enabled);
     form.prism_browser_base_url = settings.prism_browser_base_url || "http://127.0.0.1:8319/v1";
@@ -11844,6 +12070,7 @@ async function loadSettings() {
     );
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
+    form.resend_api_key = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
     form.tencent_captcha_app_secret_key = "";
@@ -11852,6 +12079,7 @@ async function loadSettings() {
     form.aliyun_captcha_access_key_secret = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
+    form.qq_connect_app_key = "";
     form.github_oauth_client_secret = "";
     form.google_oauth_client_secret = "";
     form.wechat_connect_app_secret = "";
@@ -12028,10 +12256,6 @@ const siteBillingModeHint = computed(() =>
 );
 
 async function saveSettings() {
-  if (!Number.isFinite(form.balance_forecast_threshold_hours) || form.balance_forecast_threshold_hours <= 0 || form.balance_forecast_threshold_hours > 168 || !Number.isInteger(form.balance_forecast_max_notifications) || form.balance_forecast_max_notifications < 1 || form.balance_forecast_max_notifications > 10) {
-    appStore.showError(t('admin.settings.balanceForecast.invalid'));
-    return;
-  }
   saving.value = true;
   try {
     const imageBaseUrl = form.excel_bps_image_base_url.trim();
@@ -12296,6 +12520,8 @@ async function saveSettings() {
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
       smtp_password: form.smtp_password || undefined,
+      email_provider: form.email_provider,
+      resend_api_key: form.resend_api_key || undefined,
       smtp_from_email: form.smtp_from_email,
       smtp_from_name: form.smtp_from_name,
       smtp_use_tls: form.smtp_use_tls,
@@ -12325,6 +12551,10 @@ async function saveSettings() {
       linuxdo_connect_client_secret:
         form.linuxdo_connect_client_secret || undefined,
       linuxdo_connect_redirect_url: form.linuxdo_connect_redirect_url,
+      qq_connect_enabled: form.qq_connect_enabled,
+      qq_connect_app_id: form.qq_connect_app_id,
+      qq_connect_app_key: form.qq_connect_app_key || undefined,
+      qq_connect_redirect_url: form.qq_connect_redirect_url,
       dingtalk_connect_enabled: form.dingtalk_connect_enabled,
       dingtalk_connect_client_id: form.dingtalk_connect_client_id,
       dingtalk_connect_client_secret:
@@ -12418,6 +12648,8 @@ async function saveSettings() {
         form.grok_cross_client_model_map_enabled,
       grok_default_base_url_mode: form.grok_default_base_url_mode,
       grok_video_source_url_enabled: form.grok_video_source_url_enabled,
+      openai_409_omit_encrypted_history_enabled: form.openai_409_omit_encrypted_history_enabled,
+      openai_400_omit_encrypted_history_enabled: form.openai_400_omit_encrypted_history_enabled,
       enable_identity_patch: form.enable_identity_patch,
       identity_patch_prompt: form.identity_patch_prompt,
       min_claude_code_version: form.min_claude_code_version,
@@ -12540,9 +12772,6 @@ async function saveSettings() {
       openai_advanced_scheduler_weight_session_sticky:
         form.openai_advanced_scheduler_weight_session_sticky.trim(),
       // 余额、订阅到期与账号限额通知
-      balance_forecast_enabled: form.balance_forecast_enabled,
-      balance_forecast_threshold_hours: form.balance_forecast_threshold_hours,
-      balance_forecast_max_notifications: form.balance_forecast_max_notifications,
       balance_low_notify_enabled: form.balance_low_notify_enabled,
       balance_low_notify_threshold:
         Number(form.balance_low_notify_threshold) || 0,
@@ -12568,10 +12797,14 @@ async function saveSettings() {
       available_channels_enabled: form.available_channels_enabled,
       // Subscription feature switch
       subscription_enabled: form.subscription_enabled,
+      api_key_multi_group_enabled: form.api_key_multi_group_enabled,
+      api_key_group_quality_routing_enabled: form.api_key_group_quality_routing_enabled,
       // Model Plaza feature switches + description
       model_plaza_enabled: form.model_plaza_enabled,
       model_plaza_require_auth: form.model_plaza_require_auth,
       model_plaza_description: form.model_plaza_description,
+      model_plaza_usd_to_cny_rate: form.model_plaza_usd_to_cny_rate,
+      model_plaza_currency: form.model_plaza_currency,
       plugin_management_enabled: form.plugin_management_enabled,
       // Support tickets: blank category rows are dropped; the server trims and deduplicates.
       support_ticket_enabled: form.support_ticket_enabled,
@@ -12582,6 +12815,8 @@ async function saveSettings() {
       },
       // Affiliate (邀请返利) feature switch
       affiliate_enabled: form.affiliate_enabled,
+      agent_reseller_enabled: form.agent_reseller_enabled,
+      error_requests_balance_mode: form.error_requests_balance_mode,
       allow_user_view_error_requests: form.allow_user_view_error_requests,
       usage_show_long_context_badge: form.usage_show_long_context_badge,
       usage_show_cache_rate: form.usage_show_cache_rate,
@@ -12650,6 +12885,7 @@ async function saveSettings() {
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
     );
+    savedPaymentFeeRate.value = updated.payment_recharge_fee_rate ?? savedPaymentFeeRate.value;
     adminSettingsStore.smartOpsHiddenMenuItems = [...(updated.smart_ops_hidden_menu_items ?? DEFAULT_SMART_OPS_HIDDEN_MENU_ITEMS)];
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
@@ -12682,11 +12918,13 @@ async function saveSettings() {
     );
     registrationEmailSuffixWhitelistDraft.value = "";
     form.smtp_password = "";
+    form.resend_api_key = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
     form.aliyun_captcha_access_key_secret = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
+    form.qq_connect_app_key = "";
     form.github_oauth_client_secret = "";
     form.google_oauth_client_secret = "";
     form.wechat_connect_app_secret = "";
@@ -12803,6 +13041,8 @@ async function sendTestEmail() {
       : "";
     const result = await adminAPI.settings.sendTestEmail({
       email: testEmailAddress.value,
+      email_provider: form.email_provider,
+      resend_api_key: form.resend_api_key || undefined,
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
@@ -13411,6 +13651,8 @@ async function saveBetaPolicySettings() {
 // ==================== Provider Management ====================
 
 const allPaymentTypes = computed(() => [
+  { value: "binance_pay", label: t("admin.settings.payment.providerBinancePay") },
+  { value: "okx_pay", label: t("admin.settings.payment.providerOKXPay") },
   { value: "bepusdt", label: t("admin.settings.payment.providerBEpusdt") },
   { value: "easypay", label: t("payment.methods.easypay") },
   { value: "alipay", label: t("payment.methods.alipay") },
@@ -13460,6 +13702,8 @@ function slog(...args: unknown[]) {
 const providersLoading = ref(false);
 const providerSaving = ref(false);
 const providers = ref<ProviderInstance[]>([]);
+// Provider dialogs save independently; unsaved global form edits are not effective rates.
+const savedPaymentFeeRate = ref<number>();
 const showProviderDialog = ref(false);
 const showDeleteProviderDialog = ref(false);
 const editingProvider = ref<ProviderInstance | null>(null);
@@ -13469,6 +13713,8 @@ const providerDialogRef = ref<InstanceType<
 > | null>(null);
 
 const providerKeyOptions = computed(() => [
+  { value: "binance_pay", label: t("admin.settings.payment.providerBinancePay") },
+  { value: "okx_pay", label: t("admin.settings.payment.providerOKXPay") },
   { value: "bepusdt", label: t("admin.settings.payment.providerBEpusdt") },
   { value: "easypay", label: t("admin.settings.payment.providerEasypay") },
   { value: "alipay", label: t("admin.settings.payment.providerAlipay") },

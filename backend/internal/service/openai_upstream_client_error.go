@@ -36,6 +36,19 @@ func isOpenAIDeterministicClientError(statusCode int) bool {
 // upstreamMsg 由调用方传入，调用方已做过 sanitizeUpstreamErrorMessage 与
 // redactAgentIdentitySensitiveBody；这里不重复清洗，也不回落读取原始 body 的
 // message，避免绕开那两道脱敏。
+// writeOpenAIContextLengthExceededError writes the OpenAI Responses shape for a
+// prompt that does not fit the model's context window, so clients can tell it
+// apart from other rejected requests (for example to compact and resend).
+func writeOpenAIContextLengthExceededError(c *gin.Context, statusCode int, message string) {
+	c.JSON(statusCode, gin.H{
+		"error": gin.H{
+			"type":    "invalid_request_error",
+			"code":    "context_length_exceeded",
+			"message": message,
+		},
+	})
+}
+
 func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string) {
 	// message/code/param 任意一处回显了真实模型名都不能下发，否则暴露映射关系。
 	// 归一成统一 5xx，原始错误仍留在 ops 日志里。
@@ -70,4 +83,15 @@ func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte,
 // client error when the handler has exhausted all eligible accounts.
 func WriteOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string) {
 	writeOpenAIUpstreamClientError(c, statusCode, body, upstreamMsg)
+}
+
+// OpenAIUpstreamRecoveryRateLimit preserves one explicitly safe provider code.
+// A matching prefix, arbitrary message/param, or contradictory HTTP status is
+// not trusted evidence and must retain the ordinary public error mapping.
+func OpenAIUpstreamRecoveryRateLimit(status int, body []byte) (code, message string, ok bool) {
+	const ownerRateLimit = "encrypted_agent_recovery_owner_rate_limited"
+	if status != http.StatusTooManyRequests || gjson.GetBytes(body, "error.code").String() != ownerRateLimit {
+		return "", "", false
+	}
+	return ownerRateLimit, "The upstream encrypted agent owner is temporarily rate limited. Resume this conversation after its limit resets.", true
 }

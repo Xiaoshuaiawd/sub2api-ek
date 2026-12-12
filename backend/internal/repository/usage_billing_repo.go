@@ -17,10 +17,13 @@ import (
 )
 
 type usageBillingRepository struct {
-	db *sql.DB
+	db           *sql.DB
+	admission    billingAdmission
+	stagedLanes  stagedBillingLanes
+	recoveryScan usageBillingRecoveryScan
 }
 
-func NewUsageBillingRepository(_ *dbent.Client, sqlDB *sql.DB) service.UsageBillingRepository {
+func NewUsageBillingRepository(_ *dbent.Client, sqlDB *sql.DB) service.UsageBillingBatchRepository {
 	return &usageBillingRepository{db: sqlDB}
 }
 
@@ -37,57 +40,88 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 		return nil, service.ErrUsageBillingRequestIDRequired
 	}
 
+	result, _, err := r.applyWithUsage(ctx, cmd, nil)
+	return result, err
+}
+
+// ApplyUsage settles a gateway request through the upstream deduplication tables.
+// The canonical usage row is committed with the debit so synchronous receipts
+// and retries observe the same amount, including after a lost response.
+func (r *usageBillingRepository) ApplyUsage(ctx context.Context, cmd *service.UsageBillingCommand, usage *service.UsageLog) (*service.UsageBillingRecovery, error) {
+	if cmd == nil || usage == nil || r == nil || r.db == nil {
+		return nil, service.ErrUsageBillingRequestConflict
+	}
+	cmd.Normalize()
+	if cmd.RequestID == "" || cmd.RequestID != usage.RequestID || cmd.APIKeyID != usage.APIKeyID ||
+		cmd.AccountID != usage.AccountID || cmd.UserID != usage.UserID {
+		return nil, service.ErrUsageBillingRequestConflict
+	}
+	release, err := r.admission.acquireSQL(ctx, r.db.Stats().MaxOpenConnections)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	result, canonical, err := r.applyWithUsage(ctx, cmd, usage)
+	if err != nil {
+		return nil, err
+	}
+	out := &service.UsageBillingRecovery{Result: *result, Settled: canonical != nil}
+	if canonical != nil {
+		out.Event = service.UsageBillingEvent{Command: *cmd, Usage: *canonical}
+	}
+	return out, nil
+}
+
+func (r *usageBillingRepository) applyWithUsage(ctx context.Context, cmd *service.UsageBillingCommand, usage *service.UsageLog) (*service.UsageBillingApplyResult, *service.UsageLog, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer func() {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
+	defer func() { _ = tx.Rollback() }()
 	applied, err := r.claimUsageBillingKey(ctx, tx, cmd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	result := &service.UsageBillingApplyResult{Applied: applied}
 	if !applied {
-		if cmd.HybridGroupID > 0 {
-			return loadHybridBillingOutcome(ctx, tx, cmd.RequestID, cmd.APIKeyID)
+		if usage == nil {
+			return result, nil, nil
 		}
-		return &service.UsageBillingApplyResult{Applied: false}, nil
-	}
-
-	result := &service.UsageBillingApplyResult{
-		Applied: true, BillingType: cmd.BillingType, SubscriptionID: cmd.SubscriptionID,
+		canonical, err := scanUsageLog(tx.QueryRowContext(ctx, "SELECT "+usageLogSelectColumns+" FROM usage_logs WHERE request_id=$1 AND api_key_id=$2 AND user_id=$3", cmd.RequestID, cmd.APIKeyID, cmd.UserID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, nil, nil
+		}
+		return result, canonical, err
 	}
 	if err := r.applyUsageBillingEffects(ctx, tx, cmd, result); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := insertUsageBillingQuote(ctx, tx, cmd); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if cmd.HybridGroupID > 0 {
-		var subscriptionID any
-		if result.SubscriptionID != nil {
-			subscriptionID = *result.SubscriptionID
+	if usage != nil {
+		canonical := *usage
+		logs := usageLogRepository{sql: tx}
+		inserted, err := logs.createSingle(ctx, tx, &canonical)
+		if err != nil {
+			return nil, nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE usage_billing_dedup SET billing_type = $1, subscription_id = $2
-			WHERE request_id = $3 AND api_key_id = $4
-		`, result.BillingType, subscriptionID, cmd.RequestID, cmd.APIKeyID); err != nil {
-			return nil, err
+		if !inserted {
+			return nil, nil, service.ErrUsageBillingRequestConflict
 		}
+		usage = &canonical
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	tx = nil
-	return result, nil
+	return result, usage, nil
 }
 
 func insertUsageBillingQuote(ctx context.Context, tx *sql.Tx, cmd *service.UsageBillingCommand) error {
+	if err := insertAgentSettlement(ctx, tx, cmd); err != nil {
+		return err
+	}
 	if cmd.QuotedActualCost == nil {
 		return nil
 	}
@@ -100,9 +134,24 @@ func insertUsageBillingQuote(ctx context.Context, tx *sql.Tx, cmd *service.Usage
 	// of the quote (and independently of AccountQuotaCost's upstream cost basis).
 	quoted := strconv.FormatFloat(*cmd.QuotedActualCost, 'f', -1, 64)
 	canonical := max(cmd.BalanceCost, cmd.SubscriptionCost, cmd.APIKeyQuotaCost, cmd.APIKeyRateLimitCost)
+	// Both callers have already applied the normalized command's effects in tx.
+	// Quota-only, subscription and legacy quotes carry no wallet-debit evidence.
+	var payer, debit any
+	if cmd.BalanceCost > 0 {
+		debit = cmd.BalanceCost
+		if cmd.TeamID == nil {
+			payer = cmd.UserID
+		}
+	}
+	if cmd.TeamID != nil && cmd.BalanceCost > 0 {
+		_, err := tx.ExecContext(ctx, `INSERT INTO usage_billing_quotes
+ (request_id,api_key_id,request_fingerprint,quoted_actual_cost,canonical_actual_cost,quote_encoding_version,debited_team_id,wallet_debit)
+ VALUES($1,$2,$3,$4::numeric,$5,1,$6,$7)`, cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint, quoted, canonical, *cmd.TeamID, debit)
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO usage_billing_quotes
-		(request_id,api_key_id,request_fingerprint,quoted_actual_cost,canonical_actual_cost,quote_encoding_version)
-		VALUES($1,$2,$3,$4::numeric,$5,1)`, cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint, quoted, canonical)
+ (request_id,api_key_id,request_fingerprint,quoted_actual_cost,canonical_actual_cost,quote_encoding_version,debited_user_id,wallet_debit)
+ VALUES($1,$2,$3,$4::numeric,$5,1,$6,$7)`, cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint, quoted, canonical, payer, debit)
 	return err
 }
 
@@ -192,6 +241,15 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 		}
 	}()
 
+	if cmd.TeamID != nil {
+		var id int64
+		if err := tx.QueryRowContext(ctx, "SELECT team_id FROM api_keys WHERE id=$1 AND user_id=$2", cmd.APIKeyID, cmd.UserID).Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != *cmd.TeamID {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
+	}
 	applied, err := r.claimUsageBillingRequest(ctx, tx, cmd.RequestID, cmd.APIKeyID, cmd.RequestFingerprint)
 	if err != nil {
 		return nil, err
@@ -210,9 +268,28 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	// both values before constructing this command.
 
 	var result *service.BatchImageBalanceHoldResult
-	if cmd.MonetaryVersion >= 2 {
+	if cmd.TeamID != nil {
+		result, err = applyTeamBatchImageMoney(ctx, tx, cmd, operation)
+	} else if cmd.MonetaryVersion >= 2 {
 		result, err = applyOwnedBatchImageMoney(ctx, tx, cmd, operation, apply)
 	} else {
+		// Serialize legacy finalization before reading the opposite dedup claim.
+		// The same user lock is used by owned holds, including legacy/v2 races.
+		var userID int64
+		if err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR NO KEY UPDATE", cmd.UserID).Scan(&userID); err != nil {
+			return nil, err
+		}
+		if operation == "hold" && cmd.BatchID != "" {
+			for _, terminalID := range []string{service.BatchImageReleaseRequestID(cmd.BatchID), service.BatchImageCaptureRequestID(cmd.BatchID)} {
+				terminal, terminalErr := batchImageHoldClaimExists(ctx, tx, terminalID, cmd.APIKeyID)
+				if terminalErr != nil {
+					return nil, terminalErr
+				}
+				if terminal {
+					return nil, service.ErrUsageBillingRequestConflict
+				}
+			}
+		}
 		var owned bool
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM batch_image_money_holds WHERE batch_id=$1 AND api_key_id=$2)`, cmd.BatchID, cmd.APIKeyID).Scan(&owned); err != nil {
 			return nil, err
@@ -229,6 +306,15 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 		result = &service.BatchImageBalanceHoldResult{}
 	}
 	result.Applied = true
+	if operation == "capture" && cmd.AgentPricing != nil {
+		settlement, err := batchImageAgentSettlementCommand(cmd)
+		if err != nil {
+			return nil, err
+		}
+		if err := insertUsageBillingQuote(ctx, tx, settlement); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -249,10 +335,12 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 		}
 	}
 
-	// Keep cache targets in the committed receipt. In a hybrid request the
-	// subscription may have rolled even if the wallet ultimately paid.
-	if selectedSubscriptionID != nil && (cmd.SubscriptionCost > 0 || result.SubscriptionWindowReset) {
-		groupIDs, err := usageBillingSubscriptionGroupIDs(ctx, tx, *selectedSubscriptionID)
+	if cmd.TeamID != nil {
+		if err := applyTeamBilling(ctx, tx, cmd, result); err != nil {
+			return err
+		}
+	} else if cmd.BalanceCost > 0 {
+		newBalance, sufficient, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
 		if err != nil {
 			return err
 		}
@@ -307,9 +395,20 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 		}
 		result.PlatformQuotaApplied = true
 	}
-	if cmd.BalanceCost > 0 {
+	if cmd.TeamID == nil && cmd.BalanceCost > 0 {
 		if err := advanceAutoCreditAfterDebit(ctx, tx, cmd, result); err != nil {
 			return err
+		}
+	}
+	if cmd.FundingLeaseID != "" {
+		if cmd.TeamID != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM team_request_leases WHERE id=$1 AND team_id=$2 AND user_id=$3 AND api_key_id=$4", cmd.FundingLeaseID, *cmd.TeamID, cmd.UserID, cmd.APIKeyID); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM personal_transfer_leases WHERE id=$1 AND user_id=$2", cmd.FundingLeaseID, cmd.UserID); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -653,6 +752,22 @@ func captureUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 	if cmd.ActualAmount-cmd.HoldAmount > 0.00000001 {
 		return nil, service.ErrBatchImageSettlementCostExceedsHold
 	}
+	if cmd.BatchID != "" {
+		held, heldErr := batchImageHoldClaimExists(ctx, tx, service.BatchImageHoldRequestID(cmd.BatchID), cmd.APIKeyID)
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		if !held {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
+		released, relErr := batchImageHoldClaimExists(ctx, tx, service.BatchImageReleaseRequestID(cmd.BatchID), cmd.APIKeyID)
+		if relErr != nil {
+			return nil, relErr
+		}
+		if released {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
+	}
 	var balance, frozen float64
 	err := tx.QueryRowContext(ctx, `
 		UPDATE users
@@ -691,6 +806,15 @@ func releaseUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 	if !held {
 		logger.LegacyPrintf("repository.usage_billing", "[BatchImage] release skipped, hold was never reserved: batch=%s", cmd.BatchID)
 		return &service.BatchImageBalanceHoldResult{}, nil
+	}
+	if cmd.BatchID != "" {
+		captured, capErr := batchImageHoldClaimExists(ctx, tx, service.BatchImageCaptureRequestID(cmd.BatchID), cmd.APIKeyID)
+		if capErr != nil {
+			return nil, capErr
+		}
+		if captured {
+			return nil, service.ErrUsageBillingRequestConflict
+		}
 	}
 	var balance, frozen float64
 	err := tx.QueryRowContext(ctx, `
@@ -760,9 +884,9 @@ func userExistsForBilling(ctx context.Context, tx *sql.Tx, userID int64) (bool, 
 	return true, nil
 }
 
-func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64) (bool, error) {
-	var exhausted bool
-	err := tx.QueryRowContext(ctx, `
+// usageBillingAPIKeyQuotaUpdate 累加 Key 已用额度（$1），本次累加从未达额度跨到达到额度时把 active 状态置为额度耗尽。
+// 参数：$1=金额 $2=api_key_id $3=active 状态 $4=额度耗尽状态。
+const usageBillingAPIKeyQuotaUpdate = `
 		UPDATE api_keys
 		SET quota_used = quota_used + $1,
 			status = CASE
@@ -774,7 +898,11 @@ func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID 
 				ELSE status
 			END,
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
+		WHERE id = $2 AND deleted_at IS NULL`
+
+func incrementUsageBillingAPIKeyQuota(ctx context.Context, tx *sql.Tx, apiKeyID int64, amount float64) (bool, error) {
+	var exhausted bool
+	err := tx.QueryRowContext(ctx, usageBillingAPIKeyQuotaUpdate+`
 		RETURNING quota > 0 AND quota_used >= quota AND quota_used - $1 < quota
 	`, amount, apiKeyID, service.StatusAPIKeyActive, service.StatusAPIKeyQuotaExhausted).Scan(&exhausted)
 	if errors.Is(err, sql.ErrNoRows) {

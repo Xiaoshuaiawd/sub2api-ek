@@ -57,13 +57,16 @@ type UpdateSettingsRequest struct {
 	LoginAgreementDocuments             []dto.LoginAgreementDocument `json:"login_agreement_documents"`
 
 	// 邮件服务设置
-	SMTPHost     string `json:"smtp_host"`
-	SMTPPort     int    `json:"smtp_port"`
-	SMTPUsername string `json:"smtp_username"`
-	SMTPPassword string `json:"smtp_password"`
-	SMTPFrom     string `json:"smtp_from_email"`
-	SMTPFromName string `json:"smtp_from_name"`
-	SMTPUseTLS   bool   `json:"smtp_use_tls"`
+	SMTPHost            string `json:"smtp_host"`
+	SMTPPort            int    `json:"smtp_port"`
+	SMTPUsername        string `json:"smtp_username"`
+	SMTPPassword        string `json:"smtp_password"`
+	SMTPFrom            string `json:"smtp_from_email"`
+	SMTPFromName        string `json:"smtp_from_name"`
+	SMTPUseTLS          bool   `json:"smtp_use_tls"`
+	EmailProvider       string `json:"email_provider"`
+	ResendAPIKey        string `json:"resend_api_key"`
+	ResendAPIKeyChanged bool   `json:"-"`
 
 	// Cloudflare Turnstile 设置
 	TurnstileEnabled   bool   `json:"turnstile_enabled"`
@@ -95,6 +98,12 @@ type UpdateSettingsRequest struct {
 	LinuxDoConnectClientID     string `json:"linuxdo_connect_client_id"`
 	LinuxDoConnectClientSecret string `json:"linuxdo_connect_client_secret"`
 	LinuxDoConnectRedirectURL  string `json:"linuxdo_connect_redirect_url"`
+
+	// QQ Connect OAuth
+	QQConnectEnabled     *bool   `json:"qq_connect_enabled"`
+	QQConnectAppID       *string `json:"qq_connect_app_id"`
+	QQConnectAppKey      *string `json:"qq_connect_app_key"`
+	QQConnectRedirectURL *string `json:"qq_connect_redirect_url"`
 
 	// DingTalk Connect OAuth 登录
 	DingTalkConnectEnabled                 bool   `json:"dingtalk_connect_enabled"`
@@ -314,9 +323,6 @@ type UpdateSettingsRequest struct {
 	OpenAIAdvancedSchedulerWeightSessionSticky         *string  `json:"openai_advanced_scheduler_weight_session_sticky"`
 
 	// 余额不足提醒
-	BalanceForecastEnabled          *bool                   `json:"balance_forecast_enabled"`
-	BalanceForecastThresholdHours   *float64                `json:"balance_forecast_threshold_hours" binding:"omitempty,gt=0"`
-	BalanceForecastMaxNotifications *int                    `json:"balance_forecast_max_notifications" binding:"omitempty,gt=0"`
 	BalanceLowNotifyEnabled         *bool                   `json:"balance_low_notify_enabled"`
 	BalanceLowNotifyThreshold       *float64                `json:"balance_low_notify_threshold"`
 	BalanceLowNotifyRechargeURL     *string                 `json:"balance_low_notify_recharge_url"`
@@ -367,10 +373,12 @@ type UpdateSettingsRequest struct {
 	ChannelMonitorHideUserRanking        *bool   `json:"channel_monitor_hide_user_ranking"`
 
 	// Grok model mapping policy
-	GrokDefaultTextModel           *string `json:"grok_default_text_model"`
-	GrokCrossClientModelMapEnabled *bool   `json:"grok_cross_client_model_map_enabled"`
-	GrokDefaultBaseURLMode         *string `json:"grok_default_base_url_mode"`
-	GrokVideoSourceURLEnabled      *bool   `json:"grok_video_source_url_enabled"`
+	GrokDefaultTextModel                 *string `json:"grok_default_text_model"`
+	GrokCrossClientModelMapEnabled       *bool   `json:"grok_cross_client_model_map_enabled"`
+	GrokDefaultBaseURLMode               *string `json:"grok_default_base_url_mode"`
+	GrokVideoSourceURLEnabled            *bool   `json:"grok_video_source_url_enabled"`
+	OpenAI409OmitEncryptedHistoryEnabled *bool   `json:"openai_409_omit_encrypted_history_enabled"`
+	OpenAI400OmitEncryptedHistoryEnabled *bool   `json:"openai_400_omit_encrypted_history_enabled"`
 
 	// Available Channels feature switch (user-facing)
 	AvailableChannelsEnabled *bool `json:"available_channels_enabled"`
@@ -380,12 +388,16 @@ type UpdateSettingsRequest struct {
 	PelicanShowcase        *service.PelicanShowcaseConfig `json:"pelican_showcase_config"`
 
 	// Subscription feature switch (user-facing subscription surface; see SettingKeySubscriptionEnabled)
-	SubscriptionEnabled *bool `json:"subscription_enabled"`
+	SubscriptionEnabled              *bool `json:"subscription_enabled"`
+	APIKeyMultiGroupEnabled          *bool `json:"api_key_multi_group_enabled"`
+	APIKeyGroupQualityRoutingEnabled *bool `json:"api_key_group_quality_routing_enabled"`
 
 	// Model Plaza feature switches + description
-	ModelPlazaEnabled     *bool   `json:"model_plaza_enabled"`
-	ModelPlazaRequireAuth *bool   `json:"model_plaza_require_auth"`
-	ModelPlazaDescription *string `json:"model_plaza_description"`
+	ModelPlazaEnabled      *bool                               `json:"model_plaza_enabled"`
+	ModelPlazaRequireAuth  *bool                               `json:"model_plaza_require_auth"`
+	ModelPlazaDescription  *string                             `json:"model_plaza_description"`
+	ModelPlazaUSDToCNYRate *float64                            `json:"model_plaza_usd_to_cny_rate" binding:"omitempty,gt=0"`
+	ModelPlazaCurrency     *service.ModelPlazaCurrencySettings `json:"model_plaza_currency"`
 
 	// Plugin management menu visibility switch; plugin runtime is unaffected.
 	PluginManagementEnabled *bool `json:"plugin_management_enabled"`
@@ -395,7 +407,8 @@ type UpdateSettingsRequest struct {
 	SupportTicket        *service.SupportTicketConfig `json:"support_ticket_config"`
 
 	// Affiliate (邀请返利) feature switch
-	AffiliateEnabled *bool `json:"affiliate_enabled"`
+	AffiliateEnabled     *bool `json:"affiliate_enabled"`
+	AgentResellerEnabled *bool `json:"agent_reseller_enabled"`
 
 	// 风控中心功能开关
 	RiskControlEnabled *bool `json:"risk_control_enabled"`
@@ -424,6 +437,7 @@ type UpdateSettingsRequest struct {
 	AuthSourceGooglePlatformQuotas   map[string]*service.DefaultPlatformQuotaSetting `json:"auth_source_default_google_platform_quotas"`
 	AuthSourceDingTalkPlatformQuotas map[string]*service.DefaultPlatformQuotaSetting `json:"auth_source_default_dingtalk_platform_quotas"`
 
+	ErrorRequestsBalanceMode              *string `json:"error_requests_balance_mode"`
 	AllowUserViewErrorRequests            *bool   `json:"allow_user_view_error_requests"`
 	UsageShowLongContextBadge             *bool   `json:"usage_show_long_context_badge"`
 	UsageShowCacheRate                    *bool   `json:"usage_show_cache_rate"`
@@ -454,13 +468,13 @@ type UpdateSettingsRequest struct {
 // UpdateSettings 更新系统设置
 // PUT /api/v1/admin/settings
 // ensureActorTotpForStepUp 校验当前操作者具备开启 step-up 门控的条件：
-// 必须是真人管理员会话（admin API key 无法完成 TOTP step-up，拒绝）且本人已启用 TOTP。
+// 必须是真人管理员会话（admin API key、MCP OAuth 等机器凭证无法完成 TOTP step-up，拒绝）且本人已启用 TOTP。
 // 校验失败时写入错误响应并返回 false。
 func (h *SettingHandler) ensureActorTotpForStepUp(c *gin.Context) bool {
-	if c.GetString("auth_method") == service.AuditAuthMethodAdminAPIKey {
+	if reason, machine := middleware.MachineCredentialReason(c); machine {
 		response.ErrorWithDetails(c, http.StatusForbidden,
-			"Admin API key cannot enable step-up verification; use an admin session with TOTP enabled",
-			"STEP_UP_ADMIN_API_KEY_FORBIDDEN", nil)
+			"Machine credentials cannot enable step-up verification; use an admin session with TOTP enabled",
+			reason, nil)
 		return false
 	}
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
@@ -493,6 +507,7 @@ func (h *SettingHandler) ensureActorTotpForStepUp(c *gin.Context) bool {
 // is named after its setting key.
 var settingKeyJSONAliases = map[string]string{
 	"smtp_from_email": service.SettingKeySMTPFrom,
+	"resend_api_key":  service.SettingKeyResendAPIKey,
 }
 
 // settingKeyByJSONName maps the value-typed top-level JSON fields of
@@ -541,6 +556,9 @@ func omittedSettingKeys(sentFields map[string]json.RawMessage) service.OmittedSe
 }
 
 func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
+	req.QQConnectAppKey = nil
+	req.ResendAPIKeyChanged = strings.TrimSpace(req.ResendAPIKey) != ""
+	req.ResendAPIKey = ""
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
 	req.TencentCaptchaCloudSecretKey = strings.TrimSpace(req.TencentCaptchaCloudSecretKey)
@@ -557,6 +575,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	var req UpdateSettingsRequest
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if req.ErrorRequestsBalanceMode != nil && *req.ErrorRequestsBalanceMode != "hide" && *req.ErrorRequestsBalanceMode != "collapse" {
+		response.BadRequest(c, "error_requests_balance_mode must be hide or collapse")
 		return
 	}
 	if req.OpenAICodexTicketHarvestScope != nil && req.OpenAICodexTicketHarvestScope.Mode == "" {
@@ -763,6 +785,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	req.SMTPPassword = strings.TrimSpace(req.SMTPPassword)
 	req.SMTPFrom = strings.TrimSpace(req.SMTPFrom)
 	req.SMTPFromName = strings.TrimSpace(req.SMTPFromName)
+	req.EmailProvider = strings.TrimSpace(req.EmailProvider)
+	req.ResendAPIKey = strings.TrimSpace(req.ResendAPIKey)
 	req.TencentCaptchaAppID = strings.TrimSpace(req.TencentCaptchaAppID)
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
@@ -786,6 +810,33 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		req.SMTPFrom = previousSettings.SMTPFrom
 		req.SMTPFromName = previousSettings.SMTPFromName
 		req.SMTPUseTLS = previousSettings.SMTPUseTLS
+	}
+	if _, sent := sentFields["email_provider"]; !sent {
+		req.EmailProvider = previousSettings.EmailProvider
+	}
+	if req.EmailProvider == "" {
+		req.EmailProvider = service.EmailProviderSMTP
+	}
+	if req.EmailProvider != service.EmailProviderSMTP && req.EmailProvider != service.EmailProviderResend {
+		response.BadRequest(c, "email_provider must be smtp or resend")
+		return
+	}
+	resendAPIKeyEncrypted := previousSettings.ResendAPIKeyEncrypted
+	if req.ResendAPIKey != "" {
+		if h.emailService == nil {
+			response.InternalError(c, "email credential encryption is unavailable")
+			return
+		}
+		var encryptErr error
+		resendAPIKeyEncrypted, encryptErr = h.emailService.EncryptResendAPIKey(req.ResendAPIKey)
+		if encryptErr != nil {
+			response.InternalError(c, "email credential encryption is unavailable")
+			return
+		}
+	}
+	if req.EmailProvider == service.EmailProviderResend && resendAPIKeyEncrypted == "" {
+		response.BadRequest(c, "Resend API key is required when Resend is selected")
+		return
 	}
 
 	turnstileEnabled := req.TurnstileEnabled
@@ -1003,6 +1054,42 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return
 			}
 			req.LinuxDoConnectClientSecret = previousSettings.LinuxDoConnectClientSecret
+		}
+	}
+
+	qq := config.QQConnectConfig{
+		Enabled:             previousSettings.QQConnectEnabled,
+		AppID:               previousSettings.QQConnectAppID,
+		AppKey:              previousSettings.QQConnectAppKey,
+		RedirectURL:         previousSettings.QQConnectRedirectURL,
+		FrontendRedirectURL: previousSettings.QQConnectFrontendRedirectURL,
+	}
+	if req.QQConnectEnabled != nil {
+		qq.Enabled = *req.QQConnectEnabled
+	} else {
+		omitted[service.SettingKeyQQConnectEnabled] = struct{}{}
+	}
+	if req.QQConnectAppID != nil {
+		qq.AppID = strings.TrimSpace(*req.QQConnectAppID)
+	} else {
+		omitted[service.SettingKeyQQConnectAppID] = struct{}{}
+	}
+	if req.QQConnectRedirectURL != nil {
+		qq.RedirectURL = strings.TrimSpace(*req.QQConnectRedirectURL)
+	} else {
+		omitted[service.SettingKeyQQConnectRedirectURL] = struct{}{}
+	}
+	qqAppKeyUpdate := ""
+	if req.QQConnectAppKey != nil {
+		qqAppKeyUpdate = strings.TrimSpace(*req.QQConnectAppKey)
+		if qqAppKeyUpdate != "" {
+			qq.AppKey = qqAppKeyUpdate
+		}
+	}
+	if req.QQConnectEnabled != nil || req.QQConnectAppID != nil || req.QQConnectAppKey != nil || req.QQConnectRedirectURL != nil {
+		if err := qq.Validate(); err != nil {
+			response.BadRequest(c, err.Error())
+			return
 		}
 	}
 
@@ -1705,6 +1792,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SMTPPort:                            req.SMTPPort,
 		SMTPUsername:                        req.SMTPUsername,
 		SMTPPassword:                        req.SMTPPassword,
+		EmailProvider:                       req.EmailProvider,
+		ResendAPIKeyEncrypted:               resendAPIKeyEncrypted,
 		SMTPFrom:                            req.SMTPFrom,
 		SMTPFromName:                        req.SMTPFromName,
 		SMTPUseTLS:                          req.SMTPUseTLS,
@@ -1734,6 +1823,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LinuxDoConnectClientID:                 req.LinuxDoConnectClientID,
 		LinuxDoConnectClientSecret:             req.LinuxDoConnectClientSecret,
 		LinuxDoConnectRedirectURL:              req.LinuxDoConnectRedirectURL,
+		QQConnectEnabled:                       qq.Enabled,
+		QQConnectAppID:                         qq.AppID,
+		QQConnectRedirectURL:                   qq.RedirectURL,
+		QQConnectAppKey:                        qqAppKeyUpdate,
 		DingTalkConnectEnabled:                 req.DingTalkConnectEnabled,
 		DingTalkConnectClientID:                req.DingTalkConnectClientID,
 		DingTalkConnectClientSecret:            req.DingTalkConnectClientSecret,
@@ -1946,6 +2039,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.ExcelBPSImageMaxRequests
 			}
 			return previousSettings.ExcelBPSImageMaxRequests
+		}(),
+		ErrorRequestsBalanceMode: func() string {
+			if req.ErrorRequestsBalanceMode != nil {
+				return *req.ErrorRequestsBalanceMode
+			}
+			return previousSettings.ErrorRequestsBalanceMode
 		}(),
 		AllowUserViewErrorRequests: func() bool {
 			if req.AllowUserViewErrorRequests != nil {
@@ -2248,9 +2347,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAIAdvancedSchedulerWeightUpstreamCost:     stringSetting(req.OpenAIAdvancedSchedulerWeightUpstreamCost, previousSettings.OpenAIAdvancedSchedulerWeightUpstreamCost),
 		OpenAIAdvancedSchedulerWeightPreviousResponse: stringSetting(req.OpenAIAdvancedSchedulerWeightPreviousResponse, previousSettings.OpenAIAdvancedSchedulerWeightPreviousResponse),
 		OpenAIAdvancedSchedulerWeightSessionSticky:    stringSetting(req.OpenAIAdvancedSchedulerWeightSessionSticky, previousSettings.OpenAIAdvancedSchedulerWeightSessionSticky),
-		BalanceForecastEnabled:                        boolValueOrDefault(req.BalanceForecastEnabled, previousSettings.BalanceForecastEnabled),
-		BalanceForecastThresholdHours:                 float64ValueOrDefault(req.BalanceForecastThresholdHours, previousSettings.BalanceForecastThresholdHours),
-		BalanceForecastMaxNotifications:               intValueOrDefault(req.BalanceForecastMaxNotifications, previousSettings.BalanceForecastMaxNotifications),
 		BalanceLowNotifyEnabled: func() bool {
 			if req.BalanceLowNotifyEnabled != nil {
 				return *req.BalanceLowNotifyEnabled
@@ -2353,6 +2449,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.GrokVideoSourceURLEnabled
 		}(),
+		OpenAI409OmitEncryptedHistoryEnabled: func() bool {
+			if req.OpenAI409OmitEncryptedHistoryEnabled != nil {
+				return *req.OpenAI409OmitEncryptedHistoryEnabled
+			}
+			return previousSettings.OpenAI409OmitEncryptedHistoryEnabled
+		}(),
+		OpenAI400OmitEncryptedHistoryEnabled: func() bool {
+			if req.OpenAI400OmitEncryptedHistoryEnabled != nil {
+				return *req.OpenAI400OmitEncryptedHistoryEnabled
+			}
+			return previousSettings.OpenAI400OmitEncryptedHistoryEnabled
+		}(),
 		AvailableChannelsEnabled: func() bool {
 			if req.AvailableChannelsEnabled != nil {
 				return *req.AvailableChannelsEnabled
@@ -2371,6 +2479,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.PelicanShowcase
 		}(),
+		APIKeyGroupQualityRoutingEnabled: func() bool {
+			if req.APIKeyGroupQualityRoutingEnabled != nil {
+				return *req.APIKeyGroupQualityRoutingEnabled
+			}
+			return previousSettings.APIKeyGroupQualityRoutingEnabled
+		}(),
+		APIKeyMultiGroupEnabled: func() bool {
+			if req.APIKeyMultiGroupEnabled != nil {
+				return *req.APIKeyMultiGroupEnabled
+			}
+			return previousSettings.APIKeyMultiGroupEnabled
+		}(),
 		SubscriptionEnabled: func() bool {
 			if req.SubscriptionEnabled != nil {
 				return *req.SubscriptionEnabled
@@ -2388,6 +2508,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.ModelPlazaRequireAuth
 			}
 			return previousSettings.ModelPlazaRequireAuth
+		}(),
+		ModelPlazaCurrency: func() service.ModelPlazaCurrencySettings {
+			if req.ModelPlazaCurrency != nil {
+				return *req.ModelPlazaCurrency
+			}
+			return previousSettings.ModelPlazaCurrency
+		}(),
+		ModelPlazaUSDToCNYRate: func() float64 {
+			if req.ModelPlazaUSDToCNYRate != nil {
+				return *req.ModelPlazaUSDToCNYRate
+			}
+			return previousSettings.ModelPlazaUSDToCNYRate
 		}(),
 		ModelPlazaDescription: func() string {
 			if req.ModelPlazaDescription != nil {
@@ -2412,6 +2544,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.SupportTicket
 			}
 			return previousSettings.SupportTicket
+		}(),
+		AgentResellerEnabled: func() bool {
+			if req.AgentResellerEnabled != nil {
+				return *req.AgentResellerEnabled
+			}
+			return previousSettings.AgentResellerEnabled
 		}(),
 		AffiliateEnabled: func() bool {
 			if req.AffiliateEnabled != nil {
@@ -2636,6 +2774,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SMTPFrom:                                               updatedSettings.SMTPFrom,
 		SMTPFromName:                                           updatedSettings.SMTPFromName,
 		SMTPUseTLS:                                             updatedSettings.SMTPUseTLS,
+		EmailProvider:                                          updatedSettings.EmailProvider,
+		ResendAPIKeyConfigured:                                 updatedSettings.ResendAPIKeyConfigured,
 		TurnstileEnabled:                                       updatedSettings.TurnstileEnabled,
 		TurnstileSiteKey:                                       updatedSettings.TurnstileSiteKey,
 		TurnstileSecretKeyConfigured:                           updatedSettings.TurnstileSecretKeyConfigured,
@@ -2657,6 +2797,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		LinuxDoConnectClientID:                                 updatedSettings.LinuxDoConnectClientID,
 		LinuxDoConnectClientSecretConfigured:                   updatedSettings.LinuxDoConnectClientSecretConfigured,
 		LinuxDoConnectRedirectURL:                              updatedSettings.LinuxDoConnectRedirectURL,
+		QQConnectEnabled:                                       updatedSettings.QQConnectEnabled,
+		QQConnectAppID:                                         updatedSettings.QQConnectAppID,
+		QQConnectAppKeyConfigured:                              updatedSettings.QQConnectAppKeyConfigured,
+		QQConnectRedirectURL:                                   updatedSettings.QQConnectRedirectURL,
 		DingTalkConnectEnabled:                                 updatedSettings.DingTalkConnectEnabled,
 		DingTalkConnectClientID:                                updatedSettings.DingTalkConnectClientID,
 		DingTalkConnectClientSecretConfigured:                  updatedSettings.DingTalkConnectClientSecretConfigured,
@@ -2826,9 +2970,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAIAdvancedSchedulerEffectiveWeightUpstreamCost:     updatedSettings.OpenAIAdvancedSchedulerEffectiveWeightUpstreamCost,
 		OpenAIAdvancedSchedulerEffectiveWeightPreviousResponse: updatedSettings.OpenAIAdvancedSchedulerEffectiveWeightPreviousResponse,
 		OpenAIAdvancedSchedulerEffectiveWeightSessionSticky:    updatedSettings.OpenAIAdvancedSchedulerEffectiveWeightSessionSticky,
-		BalanceForecastEnabled:                                 updatedSettings.BalanceForecastEnabled,
-		BalanceForecastThresholdHours:                          updatedSettings.BalanceForecastThresholdHours,
-		BalanceForecastMaxNotifications:                        updatedSettings.BalanceForecastMaxNotifications,
 		BalanceLowNotifyEnabled:                                updatedSettings.BalanceLowNotifyEnabled,
 		BalanceLowNotifyThreshold:                              updatedSettings.BalanceLowNotifyThreshold,
 		BalanceLowNotifyRechargeURL:                            updatedSettings.BalanceLowNotifyRechargeURL,
@@ -2870,31 +3011,39 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ChannelMonitorShowQuota:              updatedSettings.ChannelMonitorShowQuota,
 		ChannelMonitorHideUserRanking:        updatedSettings.ChannelMonitorHideUserRanking,
 
-		GrokDefaultTextModel:           updatedSettings.GrokDefaultTextModel,
-		GrokCrossClientModelMapEnabled: updatedSettings.GrokCrossClientModelMapEnabled,
-		GrokDefaultBaseURLMode:         updatedSettings.GrokDefaultBaseURLMode,
-		GrokVideoSourceURLEnabled:      updatedSettings.GrokVideoSourceURLEnabled,
+		GrokDefaultTextModel:                 updatedSettings.GrokDefaultTextModel,
+		GrokCrossClientModelMapEnabled:       updatedSettings.GrokCrossClientModelMapEnabled,
+		GrokDefaultBaseURLMode:               updatedSettings.GrokDefaultBaseURLMode,
+		GrokVideoSourceURLEnabled:            updatedSettings.GrokVideoSourceURLEnabled,
+		OpenAI409OmitEncryptedHistoryEnabled: updatedSettings.OpenAI409OmitEncryptedHistoryEnabled,
+		OpenAI400OmitEncryptedHistoryEnabled: updatedSettings.OpenAI400OmitEncryptedHistoryEnabled,
 
-		AvailableChannelsEnabled: updatedSettings.AvailableChannelsEnabled,
-		PelicanShowcaseEnabled:   updatedSettings.PelicanShowcaseEnabled,
-		PelicanShowcase:          updatedSettings.PelicanShowcase,
-		SubscriptionEnabled:      updatedSettings.SubscriptionEnabled,
+		AvailableChannelsEnabled:         updatedSettings.AvailableChannelsEnabled,
+		PelicanShowcaseEnabled:           updatedSettings.PelicanShowcaseEnabled,
+		PelicanShowcase:                  updatedSettings.PelicanShowcase,
+		SubscriptionEnabled:              updatedSettings.SubscriptionEnabled,
+		APIKeyMultiGroupEnabled:          updatedSettings.APIKeyMultiGroupEnabled,
+		APIKeyGroupQualityRoutingEnabled: updatedSettings.APIKeyGroupQualityRoutingEnabled,
 
 		ModelPlazaEnabled:       updatedSettings.ModelPlazaEnabled,
 		ModelPlazaRequireAuth:   updatedSettings.ModelPlazaRequireAuth,
 		ModelPlazaDescription:   updatedSettings.ModelPlazaDescription,
+		ModelPlazaUSDToCNYRate:  updatedSettings.ModelPlazaUSDToCNYRate,
+		ModelPlazaCurrency:      updatedSettings.ModelPlazaCurrency,
 		PluginManagementEnabled: updatedSettings.PluginManagementEnabled,
 
 		SupportTicketEnabled: updatedSettings.SupportTicketEnabled,
 		SupportTicket:        updatedSettings.SupportTicket,
 
-		AffiliateEnabled: updatedSettings.AffiliateEnabled,
+		AffiliateEnabled:     updatedSettings.AffiliateEnabled,
+		AgentResellerEnabled: updatedSettings.AgentResellerEnabled,
 
 		RiskControlEnabled:                    updatedSettings.RiskControlEnabled,
 		CyberSessionBlockEnabled:              updatedSettings.CyberSessionBlockEnabled,
 		CyberSessionBlockTTLSeconds:           updatedSettings.CyberSessionBlockTTLSeconds,
 		CyberSessionIdentityStrictEnabled:     updatedSettings.CyberSessionIdentityStrictEnabled,
 		AccountSchedulingThresholds:           updatedSettings.AccountSchedulingThresholds,
+		ErrorRequestsBalanceMode:              updatedSettings.ErrorRequestsBalanceMode,
 		AllowUserViewErrorRequests:            updatedSettings.AllowUserViewErrorRequests,
 		UsageShowLongContextBadge:             updatedSettings.UsageShowLongContextBadge,
 		UsageShowCacheRate:                    updatedSettings.UsageShowCacheRate,

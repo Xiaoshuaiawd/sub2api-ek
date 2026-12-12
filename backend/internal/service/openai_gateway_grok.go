@@ -56,6 +56,7 @@ func (s *OpenAIGatewayService) forwardGrokResponsesWithResponseModel(
 	if account.Type != AccountTypeOAuth && account.Type != AccountTypeAPIKey {
 		return nil, fmt.Errorf("grok account type %s is not supported by Responses forwarding", account.Type)
 	}
+	body, _ = apicompat.ApplyCodexLegacyContext(ctx, body)
 
 	upstreamModel := account.GetMappedModel(requestModel)
 	if strings.TrimSpace(upstreamModel) == "" {
@@ -986,11 +987,31 @@ func grokResponsesToolDedupKey(tool gjson.Result) string {
 	return "json:" + normalizeCompatSeedJSON(json.RawMessage(tool.Raw))
 }
 
+// A null object member needs a colon, optional JSON whitespace, then null.
+// Searching for "ull" avoids frequent 'n' bytes in long text. If the first
+// match is unrelated, a later null member must follow another colon. Leave
+// ambiguous matches (including quoted text) to the JSON decoder.
+func grokResponsesMayHaveNullMember(body []byte) bool {
+	const suffix = "ull"
+	i := bytes.Index(body, []byte(suffix))
+	if i < 0 {
+		return false
+	}
+	if i > 0 && body[i-1] == 'n' && bytes.HasSuffix(bytes.TrimRight(body[:i-1], " \t\r\n"), []byte(":")) {
+		return true
+	}
+	_, rest, found := bytes.Cut(body[i+len(suffix):], []byte(":"))
+	return found && bytes.Contains(rest, []byte(suffix))
+}
+
 // sanitizeGrokReasoningNullContent drops explicit JSON nulls from Responses
 // input items. xAI's untagged ModelInput decoder 422s on those fields.
 // Compaction items stay unmodified per the compact contract.
 func sanitizeGrokReasoningNullContent(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
+	if !grokResponsesMayHaveNullMember(body) {
+		return body, nil
+	}
+	input := gjson.Get(openAIWSPayloadStringView(body), "input")
 	if !input.Exists() || (!input.IsArray() && !input.IsObject()) {
 		return body, nil
 	}
@@ -1600,7 +1621,7 @@ func buildGrokResponsesRequest(ctx context.Context, c *gin.Context, account *Acc
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(withOAuth429WireBody(ctx, body), http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -1619,7 +1640,7 @@ func buildGrokResponsesRequest(ctx context.Context, c *gin.Context, account *Acc
 	}
 	// 账号级请求头覆写最后应用，使配置值优先于上面的内置默认头；
 	// 打到官方 CLI 网关时身份头仍由共享传输层最终强制。
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverridesWithContext(req.Context(), req.Header)
 	return req, nil
 }
 
@@ -1821,7 +1842,7 @@ func grokRateLimitResetAtForAccount(account *Account, snapshot *xai.QuotaSnapsho
 	if previousResetAt.After(now) || now.Sub(previousResetAt) > grokRateLimitBackoffQuietPeriod {
 		return resetAt, true
 	}
-	previousCooldown := previousResetAt.Sub(*account.RateLimitedAt)
+	previousCooldown := grokHistoricalCooldown(account)
 	if previousCooldown <= 0 {
 		return resetAt, true
 	}

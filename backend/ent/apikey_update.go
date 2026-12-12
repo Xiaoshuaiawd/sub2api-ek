@@ -72,6 +72,33 @@ func (_u *APIKeyUpdate) SetNillableUserID(v *int64) *APIKeyUpdate {
 	return _u
 }
 
+// SetTeamID sets the "team_id" field.
+func (_u *APIKeyUpdate) SetTeamID(v int64) *APIKeyUpdate {
+	_u.mutation.ResetTeamID()
+	_u.mutation.SetTeamID(v)
+	return _u
+}
+
+// SetNillableTeamID sets the "team_id" field if the given value is not nil.
+func (_u *APIKeyUpdate) SetNillableTeamID(v *int64) *APIKeyUpdate {
+	if v != nil {
+		_u.SetTeamID(*v)
+	}
+	return _u
+}
+
+// AddTeamID adds value to the "team_id" field.
+func (_u *APIKeyUpdate) AddTeamID(v int64) *APIKeyUpdate {
+	_u.mutation.AddTeamID(v)
+	return _u
+}
+
+// ClearTeamID clears the value of the "team_id" field.
+func (_u *APIKeyUpdate) ClearTeamID() *APIKeyUpdate {
+	_u.mutation.ClearTeamID()
+	return _u
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_u *APIKeyUpdate) SetConcurrencyLimit(v int) *APIKeyUpdate {
 	_u.mutation.ResetConcurrencyLimit()
@@ -186,6 +213,27 @@ func (_u *APIKeyUpdate) SetNillableAllowLongContext(v *bool) *APIKeyUpdate {
 	if v != nil {
 		_u.SetAllowLongContext(*v)
 	}
+	return _u
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (_u *APIKeyUpdate) SetContextTokenLimit(v int) *APIKeyUpdate {
+	_u.mutation.ResetContextTokenLimit()
+	_u.mutation.SetContextTokenLimit(v)
+	return _u
+}
+
+// SetNillableContextTokenLimit sets the "context_token_limit" field if the given value is not nil.
+func (_u *APIKeyUpdate) SetNillableContextTokenLimit(v *int) *APIKeyUpdate {
+	if v != nil {
+		_u.SetContextTokenLimit(*v)
+	}
+	return _u
+}
+
+// AddContextTokenLimit adds value to the "context_token_limit" field.
+func (_u *APIKeyUpdate) AddContextTokenLimit(v int) *APIKeyUpdate {
+	_u.mutation.AddContextTokenLimit(v)
 	return _u
 }
 
@@ -625,6 +673,11 @@ func (_u *APIKeyUpdate) check() error {
 			return &ValidationError{Name: "reasoning_effort", err: fmt.Errorf(`ent: validator failed for field "APIKey.reasoning_effort": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ContextTokenLimit(); ok {
+		if err := apikey.ContextTokenLimitValidator(v); err != nil {
+			return &ValidationError{Name: "context_token_limit", err: fmt.Errorf(`ent: validator failed for field "APIKey.context_token_limit": %w`, err)}
+		}
+	}
 	if _u.mutation.UserCleared() && len(_u.mutation.UserIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "APIKey.user"`)
 	}
@@ -652,6 +705,15 @@ func (_u *APIKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.DeletedAtCleared() {
 		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
 	}
+	if value, ok := _u.mutation.TeamID(); ok {
+		_spec.SetField(apikey.FieldTeamID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTeamID(); ok {
+		_spec.AddField(apikey.FieldTeamID, field.TypeInt64, value)
+	}
+	if _u.mutation.TeamIDCleared() {
+		_spec.ClearField(apikey.FieldTeamID, field.TypeInt64)
+	}
 	if value, ok := _u.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(apikey.FieldConcurrencyLimit, field.TypeInt, value)
 	}
@@ -675,6 +737,12 @@ func (_u *APIKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AllowLongContext(); ok {
 		_spec.SetField(apikey.FieldAllowLongContext, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.ContextTokenLimit(); ok {
+		_spec.SetField(apikey.FieldContextTokenLimit, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedContextTokenLimit(); ok {
+		_spec.AddField(apikey.FieldContextTokenLimit, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.LastUsedAt(); ok {
 		_spec.SetField(apikey.FieldLastUsedAt, field.TypeTime, value)
@@ -939,6 +1007,33 @@ func (_u *APIKeyUpdateOne) SetNillableUserID(v *int64) *APIKeyUpdateOne {
 	return _u
 }
 
+// SetTeamID sets the "team_id" field.
+func (_u *APIKeyUpdateOne) SetTeamID(v int64) *APIKeyUpdateOne {
+	_u.mutation.ResetTeamID()
+	_u.mutation.SetTeamID(v)
+	return _u
+}
+
+// SetNillableTeamID sets the "team_id" field if the given value is not nil.
+func (_u *APIKeyUpdateOne) SetNillableTeamID(v *int64) *APIKeyUpdateOne {
+	if v != nil {
+		_u.SetTeamID(*v)
+	}
+	return _u
+}
+
+// AddTeamID adds value to the "team_id" field.
+func (_u *APIKeyUpdateOne) AddTeamID(v int64) *APIKeyUpdateOne {
+	_u.mutation.AddTeamID(v)
+	return _u
+}
+
+// ClearTeamID clears the value of the "team_id" field.
+func (_u *APIKeyUpdateOne) ClearTeamID() *APIKeyUpdateOne {
+	_u.mutation.ClearTeamID()
+	return _u
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_u *APIKeyUpdateOne) SetConcurrencyLimit(v int) *APIKeyUpdateOne {
 	_u.mutation.ResetConcurrencyLimit()
@@ -1053,6 +1148,27 @@ func (_u *APIKeyUpdateOne) SetNillableAllowLongContext(v *bool) *APIKeyUpdateOne
 	if v != nil {
 		_u.SetAllowLongContext(*v)
 	}
+	return _u
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (_u *APIKeyUpdateOne) SetContextTokenLimit(v int) *APIKeyUpdateOne {
+	_u.mutation.ResetContextTokenLimit()
+	_u.mutation.SetContextTokenLimit(v)
+	return _u
+}
+
+// SetNillableContextTokenLimit sets the "context_token_limit" field if the given value is not nil.
+func (_u *APIKeyUpdateOne) SetNillableContextTokenLimit(v *int) *APIKeyUpdateOne {
+	if v != nil {
+		_u.SetContextTokenLimit(*v)
+	}
+	return _u
+}
+
+// AddContextTokenLimit adds value to the "context_token_limit" field.
+func (_u *APIKeyUpdateOne) AddContextTokenLimit(v int) *APIKeyUpdateOne {
+	_u.mutation.AddContextTokenLimit(v)
 	return _u
 }
 
@@ -1505,6 +1621,11 @@ func (_u *APIKeyUpdateOne) check() error {
 			return &ValidationError{Name: "reasoning_effort", err: fmt.Errorf(`ent: validator failed for field "APIKey.reasoning_effort": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.ContextTokenLimit(); ok {
+		if err := apikey.ContextTokenLimitValidator(v); err != nil {
+			return &ValidationError{Name: "context_token_limit", err: fmt.Errorf(`ent: validator failed for field "APIKey.context_token_limit": %w`, err)}
+		}
+	}
 	if _u.mutation.UserCleared() && len(_u.mutation.UserIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "APIKey.user"`)
 	}
@@ -1549,6 +1670,15 @@ func (_u *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err erro
 	if _u.mutation.DeletedAtCleared() {
 		_spec.ClearField(apikey.FieldDeletedAt, field.TypeTime)
 	}
+	if value, ok := _u.mutation.TeamID(); ok {
+		_spec.SetField(apikey.FieldTeamID, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedTeamID(); ok {
+		_spec.AddField(apikey.FieldTeamID, field.TypeInt64, value)
+	}
+	if _u.mutation.TeamIDCleared() {
+		_spec.ClearField(apikey.FieldTeamID, field.TypeInt64)
+	}
 	if value, ok := _u.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(apikey.FieldConcurrencyLimit, field.TypeInt, value)
 	}
@@ -1572,6 +1702,12 @@ func (_u *APIKeyUpdateOne) sqlSave(ctx context.Context) (_node *APIKey, err erro
 	}
 	if value, ok := _u.mutation.AllowLongContext(); ok {
 		_spec.SetField(apikey.FieldAllowLongContext, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.ContextTokenLimit(); ok {
+		_spec.SetField(apikey.FieldContextTokenLimit, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedContextTokenLimit(); ok {
+		_spec.AddField(apikey.FieldContextTokenLimit, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.LastUsedAt(); ok {
 		_spec.SetField(apikey.FieldLastUsedAt, field.TypeTime, value)

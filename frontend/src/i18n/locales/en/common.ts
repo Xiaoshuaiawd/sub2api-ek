@@ -1,6 +1,18 @@
 export default {
   common: {
+    retry: 'Retry',
+    nativeCNPlatformsHint: 'MiMo, Doubao and Hunyuan support API keys and custom Chat Completions URLs. Change an existing account platform in the editor; model mappings are retained. Review the target groups.',
     qwenPlatformHint: 'Qwen uses OpenAI-compatible APIs with separate platform statistics. Existing OpenAI accounts and groups are not migrated automatically.',
+    qwenCache: {
+      title: 'Qwen cache and sessions',
+      enable: 'Enable official Responses session cache',
+      cacheHint: 'Uses Responses forwarding with upstream session caching. Clients must continue with previous_response_id. Cache writes may be billed; actual usage determines hits. Disabling restores the configured protocol.',
+      strict: 'Keep strict session affinity',
+      strictHint: 'Requires a stable session_id or prompt_cache_key. Sessions stay on one account, wait at capacity, and return errors after retries instead of switching channels. Assignment can change after the binding expires.',
+      tokenPlan: 'Use Token Plan endpoint',
+      payg: 'Use official pay-as-you-go endpoint',
+      endpointHint: 'These buttons replace the current endpoint. The API key must match its plan endpoint. Existing OpenAI accounts are not migrated automatically.'
+    },
     loading: 'Loading...',
     submitting: 'Submitting...',
     justNow: 'just now',
@@ -65,6 +77,8 @@ export default {
     close: 'Close',
     toggleMenu: 'Toggle menu',
     userMenu: 'User menu',
+    userId: 'User ID',
+    copyUserId: 'Copy user ID: {id}',
     pageNotFound: 'Page not found',
     enabled: 'Enabled',
     disabled: 'Disabled',
@@ -176,6 +190,25 @@ export default {
 
   // Navigation
   nav: {
+    customerSummary: {
+      knownDayBoundary: 'Calendar day · {timezone} {offset}',
+      title: 'Account summary',
+      balance: 'Balance',
+      today: 'Used today',
+      usage: 'Usage',
+      dayBoundary: 'Calendar day in server statistics timezone (zone not returned)',
+      updated: 'Summary updated {time}',
+      notLoaded: 'Summary not loaded',
+      refresh: 'Refresh spending summary',
+      stale: 'Showing the last successful snapshot; refresh pending.',
+    },
+    customerWorkspace: 'Workspace',
+    customerTools: 'Connect & tools',
+    customerAccount: 'Top-up & billing',
+    customerSupport: 'Account & support',
+    customerConnect: 'Connect hub',
+    customerBilling: 'Billing & redemption',
+
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',
@@ -184,6 +217,7 @@ export default {
     redeem: 'Redeem',
     affiliate: 'Affiliate Rebates',
     affiliateManagement: 'Affiliate Rebates',
+    agentReseller: 'Agent Reseller',
     affiliateInviteRecords: 'Invite Records',
     affiliateRebateRecords: 'Rebate Records',
     affiliateTransferRecords: 'Transfer Records',
@@ -195,7 +229,6 @@ export default {
     modelPlaza: 'Model Plaza',
     subscriptions: 'Subscriptions',
     accounts: 'Accounts',
-    harvestFlow: 'Ticket Flow',
     plugins: 'Plugins',
     proxies: 'Proxies',
     redeemCodes: 'Redeem Codes',
@@ -351,6 +384,13 @@ export default {
       completing: 'Completing registration…',
       completeRegistrationFailed: 'Registration failed. Please check your invitation code and try again.'
     },
+    qq: {
+      signIn: 'Sign in with QQ',
+      callbackTitle: 'Signing you in with QQ',
+      callbackProcessing: 'Completing QQ sign-in, please wait…',
+      callbackHint: 'If you are not redirected automatically, return to the login page and try again.',
+      callbackMissingToken: 'The sign-in token is missing. Please sign in with QQ again.',
+    },
     dingtalk: {
       signIn: 'Continue with DingTalk',
       callbackTitle: 'Signing you in with DingTalk',
@@ -427,6 +467,7 @@ export default {
       wechatNotConfigured: 'WeChat sign-in is not configured yet.'
     },
     linuxdoCallbackPageTitle: 'LinuxDo Sign-In Callback',
+    qqCallbackPageTitle: 'QQ Sign-In Callback',
     dingtalkCallbackPageTitle: 'DingTalk Sign-In Callback',
     dingtalkProviderName: 'DingTalk',
     oidcCallbackPageTitle: 'OIDC Sign-In Callback',
@@ -467,6 +508,7 @@ export default {
     newPasswordPlaceholder: 'Enter your new password',
     confirmPassword: 'Confirm Password',
     confirmPasswordPlaceholder: 'Confirm your new password',
+    confirmRegisterPasswordPlaceholder: 'Confirm your password',
     confirmPasswordRequired: 'Please confirm your password',
     passwordsDoNotMatch: 'Passwords do not match',
     resetPassword: 'Reset Password',

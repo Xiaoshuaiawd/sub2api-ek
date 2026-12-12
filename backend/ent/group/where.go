@@ -320,9 +320,29 @@ func ForceOpenaiFast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldForceOpenaiFast, v))
 }
 
+// ForceOpenaiUltrafast applies equality check predicate on the "force_openai_ultrafast" field. It's identical to ForceOpenaiUltrafastEQ.
+func ForceOpenaiUltrafast(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiUltrafast, v))
+}
+
+// ForceOpenaiFastOauthOnly applies equality check predicate on the "force_openai_fast_oauth_only" field. It's identical to ForceOpenaiFastOauthOnlyEQ.
+func ForceOpenaiFastOauthOnly(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiFastOauthOnly, v))
+}
+
+// ForceOpenaiUltrafastOauthOnly applies equality check predicate on the "force_openai_ultrafast_oauth_only" field. It's identical to ForceOpenaiUltrafastOauthOnlyEQ.
+func ForceOpenaiUltrafastOauthOnly(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiUltrafastOauthOnly, v))
+}
+
 // FreeOpenaiFast applies equality check predicate on the "free_openai_fast" field. It's identical to FreeOpenaiFastEQ.
 func FreeOpenaiFast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiFast, v))
+}
+
+// FreeOpenaiUltrafast applies equality check predicate on the "free_openai_ultrafast" field. It's identical to FreeOpenaiUltrafastEQ.
+func FreeOpenaiUltrafast(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiUltrafast, v))
 }
 
 // RequireOauthOnly applies equality check predicate on the "require_oauth_only" field. It's identical to RequireOauthOnlyEQ.
@@ -2410,6 +2430,36 @@ func ForceOpenaiFastNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldForceOpenaiFast, v))
 }
 
+// ForceOpenaiUltrafastEQ applies the EQ predicate on the "force_openai_ultrafast" field.
+func ForceOpenaiUltrafastEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiUltrafast, v))
+}
+
+// ForceOpenaiUltrafastNEQ applies the NEQ predicate on the "force_openai_ultrafast" field.
+func ForceOpenaiUltrafastNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldForceOpenaiUltrafast, v))
+}
+
+// ForceOpenaiFastOauthOnlyEQ applies the EQ predicate on the "force_openai_fast_oauth_only" field.
+func ForceOpenaiFastOauthOnlyEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiFastOauthOnly, v))
+}
+
+// ForceOpenaiFastOauthOnlyNEQ applies the NEQ predicate on the "force_openai_fast_oauth_only" field.
+func ForceOpenaiFastOauthOnlyNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldForceOpenaiFastOauthOnly, v))
+}
+
+// ForceOpenaiUltrafastOauthOnlyEQ applies the EQ predicate on the "force_openai_ultrafast_oauth_only" field.
+func ForceOpenaiUltrafastOauthOnlyEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldForceOpenaiUltrafastOauthOnly, v))
+}
+
+// ForceOpenaiUltrafastOauthOnlyNEQ applies the NEQ predicate on the "force_openai_ultrafast_oauth_only" field.
+func ForceOpenaiUltrafastOauthOnlyNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldForceOpenaiUltrafastOauthOnly, v))
+}
+
 // FreeOpenaiFastEQ applies the EQ predicate on the "free_openai_fast" field.
 func FreeOpenaiFastEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiFast, v))
@@ -2418,6 +2468,16 @@ func FreeOpenaiFastEQ(v bool) predicate.Group {
 // FreeOpenaiFastNEQ applies the NEQ predicate on the "free_openai_fast" field.
 func FreeOpenaiFastNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldFreeOpenaiFast, v))
+}
+
+// FreeOpenaiUltrafastEQ applies the EQ predicate on the "free_openai_ultrafast" field.
+func FreeOpenaiUltrafastEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiUltrafast, v))
+}
+
+// FreeOpenaiUltrafastNEQ applies the NEQ predicate on the "free_openai_ultrafast" field.
+func FreeOpenaiUltrafastNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldFreeOpenaiUltrafast, v))
 }
 
 // RequireOauthOnlyEQ applies the EQ predicate on the "require_oauth_only" field.

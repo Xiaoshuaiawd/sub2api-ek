@@ -446,16 +446,17 @@ class WorkerAPI:
             raise WorkerError("invalid worker concurrency from server")
         return value
 
-    def totp_phase(self, task_id, phase, secret=""):
+    def totp_phase(self, task_id, phase, secret="", factor_id="", enrollment_session_id=""):
         return self._post(f"/api/v1/internal/openai-reauth/{task_id}/totp-phase",
-                          {"worker_id": self.config.worker_id, "phase": phase, "secret": secret})
+                          {"worker_id": self.config.worker_id, "phase": phase, "secret": secret,
+                           "factor_id": factor_id, "enrollment_session_id": enrollment_session_id})
 
     def totp_finish(self, task_id, success, error_code=""):
         return self._post(f"/api/v1/internal/openai-reauth/{task_id}/totp-finish",
                           {"worker_id": self.config.worker_id, "success": success, "error_code": error_code})
 
-    def totp_recover(self, task_id, secret):
-        return self._post(f"/api/v1/internal/openai-reauth/{task_id}/totp-recover", {"secret": secret})
+    def totp_recover(self, task_id, secret, factor_id="", enrollment_session_id=""):
+        return self._post(f"/api/v1/internal/openai-reauth/{task_id}/totp-recover", {"secret": secret, "factor_id": factor_id, "enrollment_session_id": enrollment_session_id})
 
     def claim_totp(self):
         if self.config.tosub2_root is None or not os.getenv("OPENAI_TOTP_JOURNAL_DIR"):
@@ -1158,6 +1159,8 @@ def _session_studio_result(response: Any) -> dict[str, Any]:
 
 
 def process_session_studio_claim(api: WorkerAPI, claim: dict[str, Any]) -> None:
+    # Remote authorization does not inherit local-egress requirements. The
+    # backend binds the account before accepting the returned credentials.
     task_id = int(claim.get("task_id") or 0)
     account_id = int(claim.get("account_id") or 0)
     email = str(claim.get("login_email") or "").strip()
@@ -1300,6 +1303,19 @@ def process_password_claim(api: WorkerAPI, claim: dict[str, Any]) -> None:
     password = str(claim.get("password") or "")
     totp_secret = str(claim.get("totp_secret") or "").strip()
     proxy_url = str(claim.get("proxy_url") or "").strip()
+    # Fence old/malformed server claims before creating files, spawning a
+    # protocol runner, or exposing a password/TOTP to any transport.
+    try:
+        parsed_proxy = urlparse(proxy_url)
+        proxy_port = parsed_proxy.port
+        valid_proxy = (parsed_proxy.scheme in {"http", "https", "socks5", "socks5h"}
+                       and parsed_proxy.hostname and proxy_port is not None
+                       and 0 < proxy_port <= 65535 and not parsed_proxy.query
+                       and not parsed_proxy.fragment and parsed_proxy.path in {"", "/"})
+    except ValueError:
+        valid_proxy = False
+    if claim.get("proxy_required") is True and not valid_proxy:
+        raise WorkerError("password_totp_proxy_required")
     root = getattr(getattr(api, "config", None), "tosub2_root", None)
     if task_id <= 0 or account_id <= 0 or not email or not password:
         raise WorkerError("claimed password task is missing required fields")
@@ -1313,6 +1329,8 @@ def process_password_claim(api: WorkerAPI, claim: dict[str, Any]) -> None:
     if not script.is_file():
         raise WorkerError("toSub2 protocol-login.mjs is unavailable")
 
+    if claim.get("totp_factor_id") and "TOTP_FACTOR_BINDING_REQUIRED" not in script.read_text():
+        raise WorkerError("factor_binding_runtime_required")
     LOGGER.info("task=%s account=%s started (password protocol)", task_id, account_id)
     _best_effort_progress(api, task_id, "starting")
     _best_effort_progress(api, task_id, "protocol_connecting")
@@ -1398,6 +1416,7 @@ def process_password_claim(api: WorkerAPI, claim: dict[str, Any]) -> None:
             for key in ("CHATGPT_BASE", "AUTH_BASE", "CHATGPT_PROXY_URL"):
                 child_env.pop(key, None)
             child_env["CHATGPT_PROXY_MAX_ATTEMPTS"] = "1"
+        child_env["CHATGPT_TOTP_FACTOR_ID"] = str(claim.get("totp_factor_id") or "")
         child_env["CHATGPT_LOGIN_PASSWORD"] = password
         if totp_secret:
             child_env["CHATGPT_TOTP_SECRET"] = totp_secret
@@ -1537,6 +1556,7 @@ def process_session_export_claim(api: WorkerAPI, claim: dict[str, Any]) -> None:
         login_claim = {
             "login_email": email,
             "password": password,
+            "totp_factor_id": str(claim.get("totp_factor_id") or ""),
             "proxy_url": str(claim.get("proxy_url") or ""),
         }
         _best_effort_session_progress(api, task_id, "password_submitted")
@@ -1682,6 +1702,8 @@ def safe_worker_failure(exc: BaseException) -> str:
         return "local protocol failed; invalid diagnostic omitted"
     if isinstance(exc, OperationWorkerError):
         return exc.code
+    if raw in {"password_totp_proxy_required", "remote_2fa_proxy_unsupported"}:
+        return raw
     if raw in OPERATION_CODES:
         return OPERATION_CODES[raw]
     if raw in OPERATION_TEXTS:

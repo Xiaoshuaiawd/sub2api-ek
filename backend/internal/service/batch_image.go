@@ -101,6 +101,8 @@ var (
 )
 
 type BatchImageJob struct {
+	TeamID            *int64
+	AgentPricing      *AgentBillingSnapshot
 	ID                int64
 	BatchID           string
 	UserID            int64
@@ -162,6 +164,8 @@ type BatchImageJob struct {
 }
 
 type CreateBatchImageJobParams struct {
+	TeamID            *int64
+	AgentPricing      *AgentBillingSnapshot
 	BatchID           string
 	UserID            int64
 	APIKeyID          *int64

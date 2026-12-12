@@ -156,7 +156,8 @@ var (
 )
 
 type billingCache struct {
-	rdb *redis.Client
+	rdb                      *redis.Client
+	inflightAggregationEpoch string
 }
 
 func NewBillingCache(rdb *redis.Client) service.BillingCache {

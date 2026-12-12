@@ -6,20 +6,71 @@
     @close="handleClose"
   >
     <form
-      v-if="account"
+      v-if="editingAccount"
       id="edit-account-form"
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
-      <QwenPlatformNotice v-if="account?.platform === 'qwen'" :user-id="authStore.user?.id" />
-      <div v-if="account.credentials?.oauth_initial_selected_models != null" data-testid="initial-model-scope-snapshot" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+      <div data-testid="edit-account-platform-section">
+        <label class="input-label flex items-center gap-2" for="edit-account-platform">
+          {{ t('admin.accounts.platform') }}
+          <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.accountEditPlatform" :user-id="authStore.user?.id" />
+        </label>
+        <Select
+          id="edit-account-platform"
+          data-testid="edit-account-platform"
+          :model-value="editingAccount.platform"
+          :options="platformOptions"
+          :aria-label="t('admin.accounts.platform')"
+          aria-describedby="edit-account-platform-hint"
+          :disabled="platformOptions.length < 2 || submitting"
+          @update:model-value="changePlatform"
+        />
+        <p id="edit-account-platform-hint" class="input-hint">{{ t(platformOptions.length < 2 ? 'admin.accounts.platformSwitch.boundCredentials' : 'admin.accounts.platformSwitch.hint') }}</p>
+        <p v-if="platformChanged" class="mt-2 text-sm text-amber-600 dark:text-amber-400" role="status">
+          {{ t('admin.accounts.platformSwitch.resetHint') }}
+        </p>
+      </div>
+      <GatewayAccountFields v-if="editingAccount.type === 'gateway'" v-model:kind="gatewayKind" v-model:base-url="editBaseUrl"
+        v-model:api-key="editApiKey" v-model:probe="upstreamBillingAutoProbeEnabled" editing />
+      <GatewayModelSettings v-if="editingAccount.type === 'gateway'" v-model:models="allowedModels" v-model:mappings="modelMappings"
+        :sync-credentials="gatewaySyncCredentials" />
+      <QwenPlatformNotice v-if="editingAccount?.platform === 'qwen'" :user-id="authStore.user?.id" />
+      <NativeCNPlatformsNotice :user-id="authStore.user?.id" />
+      <div v-if="supportsDomesticRouteProbe" class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+        <div class="flex items-center gap-2">
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="domesticRouteAutoSchedule" type="checkbox" data-testid="domestic-route-auto-schedule" />
+            {{ t('admin.accounts.domesticRouteAutoSchedule') }}
+          </label>
+          <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.domesticRouteAutoSchedule" :user-id="authStore.user?.id" />
+        </div>
+        <p class="input-hint">{{ t('admin.accounts.domesticRouteAutoScheduleHint') }}</p>
+      </div>
+      <QwenCacheSettings v-if="editingAccount.platform === 'qwen' && editingAccount.type === 'apikey'" v-model:session-cache="qwenSessionCache" v-model:strict-affinity="qwenStrictAffinity" :user-id="authStore.user?.id" @base-url="setQwenBaseUrl" />
+      <div v-if="editingAccount.credentials?.oauth_initial_selected_models != null" data-testid="initial-model-scope-snapshot" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
         <div class="flex items-start gap-2"><p>{{ t('autoConfig.selection.accountHint') }}</p><NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.oauthInitialModelSelection" :user-id="authStore.user?.id" /></div>
         <label class="mt-2 flex items-center gap-2"><input v-model="releaseInitialModelSelection" data-testid="release-initial-model-selection" type="checkbox" />{{ t('autoConfig.selection.takeOver') }}</label>
       </div>
-      <AccountUpstreamChannelBinding v-if="show" :account-ids="[account.id]" />
+      <AccountUpstreamChannelBinding v-if="show" :account-ids="[editingAccount.id]" />
       <div>
-        <label class="input-label">{{ t('common.name') }}</label>
+        <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <label class="input-label mb-0">{{ t('common.name') }}</label>
+          <UpstreamGroupSyncButton
+            :user-id="authStore.user?.id"
+            v-if="editingAccount.type === 'apikey' || (editingAccount.platform === 'antigravity' && editingAccount.type === 'upstream')"
+            v-model:name="form.name"
+            v-model:notes="form.notes"
+            :source="upstreamGroupSource"
+            :allow-auto="editingAccount.type === 'apikey'"
+            :auto="upstreamGroupSyncEnabled"
+            @update:auto="setUpstreamGroupSync"
+          />
+        </div>
         <input v-model="form.name" type="text" required class="input" data-tour="edit-account-form-name" />
+        <p v-if="editingAccount.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
+          {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
+        </p>
       </div>
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
@@ -32,19 +83,19 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
-      <OpenAIAuthConnections v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow"
-        :account-id="account.id" :account-type="account.type" :active="show" />
+      <OpenAIAuthConnections v-if="editingAccount.platform === 'openai' && editingAccount.type === 'oauth' && !isSparkShadow"
+        :account-id="editingAccount.id" :account-type="editingAccount.type" :active="show" />
 
-      <SIWCAccountSettings v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow"
-        v-model:enabled="siwcEnabled" :account-id="account.id" :active="show" />
+      <SIWCAccountSettings v-if="editingAccount.platform === 'openai' && editingAccount.type === 'oauth' && !isSparkShadow"
+        v-model:enabled="siwcEnabled" :account-id="editingAccount.id" :active="show" />
 
-      <div v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+      <div v-if="editingAccount.platform === 'openai' && editingAccount.type === 'oauth' && !isSparkShadow" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
         <label class="flex items-center gap-2 text-sm"><input v-model="openaiModelAliases" type="checkbox" data-testid="openai-model-aliases" />{{ t('priorityScheduling.modelAliases') }}</label>
         <p class="input-hint">{{ t('priorityScheduling.modelAliasesHint') }}</p>
       </div>
 
       <div
-        v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow && globalPrismEnabled"
+        v-if="editingAccount.platform === 'openai' && editingAccount.type === 'oauth' && !isSparkShadow && globalPrismEnabled"
         class="rounded-lg border border-gray-200 p-3 dark:border-dark-600"
         data-testid="openai-prism-browser-oauth-settings"
       >
@@ -67,8 +118,9 @@
       </div>
 
       <!-- API Key fields (only for apikey type) -->
-      <div v-if="account.type === 'apikey'" class="space-y-4">
-        <div v-if="!isCNApiKeyAccount || editApiProtocol !== 'adaptive'">
+      <div v-if="editingAccount.type === 'apikey'" class="space-y-4">
+        <GeminiUpstreamProtocolSettings v-if="editingAccount.platform === 'gemini'" v-model="geminiUpstreamProtocol" v-model:urls="geminiUpstreamURLs" :user-id="authStore.user?.id" />
+        <div v-if="(!isCNApiKeyAccount || editApiProtocol !== 'adaptive') && !(editingAccount.platform === 'gemini' && geminiUpstreamProtocol === 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="editBaseUrl"
@@ -79,16 +131,26 @@
             data-lpignore="true"
             data-bwignore="true"
             data-testid="edit-base-url"
-            :placeholder="t('admin.accounts.leaveBaseUrlEmptyToKeep')"
+            :placeholder="
+              editingAccount.platform === 'openai'
+                ? 'https://api.openai.com'
+                : editingAccount.platform === 'gemini'
+                  ? 'https://generativelanguage.googleapis.com'
+                  : editingAccount.platform === 'antigravity'
+                    ? 'https://cloudcode-pa.googleapis.com'
+                    : editingAccount.platform === 'grok'
+                      ? 'https://api.x.ai/v1'
+                      : 'https://api.anthropic.com'
+            "
           />
           <p class="input-hint">{{ t('admin.accounts.leaveBaseUrlEmptyToKeep') }}</p>
           <GrokBaseUrlPresets
-            v-if="account.platform === 'grok'"
+            v-if="editingAccount.platform === 'grok'"
             class="mt-2"
             @select="editBaseUrl = $event"
           />
           <CnBaseUrlPresets
-            v-if="isCNApiKeyAccount && isCNProviderPlatform(account.platform)"
+            v-if="isCNApiKeyAccount && isCNProviderPlatform(editingAccount.platform)"
             class="mt-2"
             :platform="cnPresetPlatform"
             :mode="cnPresetMode"
@@ -97,7 +159,7 @@
             @select="onCnPresetSelect"
           />
         </div>
-        <div v-else>
+        <div v-else-if="editingAccount.platform !== 'gemini'">
           <label class="input-label">{{ t('admin.accounts.cnProviders.apiProtocol.endpoints') }}</label>
           <div class="mt-2 space-y-3">
             <div v-for="item in editAdaptiveProtocolOptions" :key="item.value">
@@ -107,13 +169,12 @@
               <input v-model="editAdaptiveBaseUrls[item.value]" type="password" class="input" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" :data-testid="`edit-adaptive-base-url-${item.value}`" :placeholder="t('admin.accounts.leaveBaseUrlEmptyToKeep')" />
             </div>
           </div>
-          <p class="input-hint">{{ t('admin.accounts.leaveBaseUrlEmptyToKeep') }}</p>
-          <p v-if="!cnSupportsNativeResponses(account.platform, currentOpenCodeOrCNMode())" class="input-hint">
+          <p v-if="!cnSupportsNativeResponses(editingAccount.platform, currentOpenCodeOrCNMode())" class="input-hint">
             {{ t('admin.accounts.cnProviders.apiProtocol.responsesFallbackDesc') }}
           </p>
         </div>
         <!-- OpenCode Zen vs GO -->
-        <div v-if="isCNApiKeyAccount && account.platform === 'opencode_go'">
+        <div v-if="isCNApiKeyAccount && editingAccount.platform === 'opencode_go'">
           <label class="input-label">{{ t('admin.accounts.cnProviders.accountMode.title') }}</label>
           <div class="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
@@ -184,8 +245,21 @@
             </button>
           </div>
         </div>
+        <!-- Ollama Cloud credits 模式的月度信用额度（USD）：额度分母 -->
+        <div v-if="isOllamaCreditsAccount" data-testid="edit-ollama-monthly-credit">
+          <label class="input-label">{{ t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsd') }}</label>
+          <input
+            v-model="editOllamaMonthlyCreditUsd"
+            type="number"
+            min="0"
+            step="any"
+            class="input"
+            :placeholder="t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsdPlaceholder')"
+            data-testid="edit-ollama-monthly-credit-usd"
+          />
+        </div>
         <!-- Account Mode Selection (CN providers) -->
-        <div v-if="isCNApiKeyAccount && isCNProviderPlatform(account.platform)">
+        <div v-if="isCNApiKeyAccount && isCNProviderPlatform(editingAccount.platform)">
           <label class="input-label">{{ t('admin.accounts.cnProviders.accountMode.title') }}</label>
           <div class="mt-2 flex flex-wrap gap-2">
             <button
@@ -227,13 +301,13 @@
           <p class="input-hint">{{ t(`admin.accounts.cnProviders.apiProtocol.${cnProtocolDescKey}Desc`) }}</p>
         </div>
         <OpenCodeGoProtocolRulesEditor
-          v-if="isCNApiKeyAccount && providerRoutesByModel(account.platform) && editApiProtocol === 'adaptive'"
+          v-if="isCNApiKeyAccount && providerRoutesByModel(editingAccount.platform) && editApiProtocol === 'adaptive'"
           v-model:rows="editOpenCodeGoProtocolRules"
-          :platform="account.platform"
+          :platform="editingAccount.platform"
           :plan="currentOpenCodeOrCNMode()"
         />
         <!-- Zhipu 团队版 Coding Plan：组织/项目 ID（可选，填写后用量查询走团队版端点） -->
-        <div v-if="account.platform === 'zhipu' && editAccountMode === 'coding'">
+        <div v-if="editingAccount.platform === 'zhipu' && editAccountMode === 'coding'">
           <div class="flex items-center">
             <label class="input-label">{{ t('admin.accounts.cnProviders.zhipuTeam.title') }}</label>
             <HelpTooltip trigger="click" width-class="w-80">
@@ -273,15 +347,15 @@
             data-lpignore="true"
             data-bwignore="true"
             :placeholder="
-              account.platform === 'openai'
+              editingAccount.platform === 'openai'
                 ? 'sk-proj-...'
-                : account.platform === 'gemini'
+                : editingAccount.platform === 'gemini'
                   ? 'AQ.Ab...'
-                  : account.platform === 'antigravity'
+                  : editingAccount.platform === 'antigravity'
                     ? 'sk-...'
-                    : account.platform === 'grok'
+                    : editingAccount.platform === 'grok'
                       ? 'xai-...'
-                      : account.platform === 'mistral'
+                      : editingAccount.platform === 'mistral'
                         ? 'API Key'
                         : 'sk-ant-...'
             "
@@ -291,9 +365,9 @@
 
         <!-- Model Restriction Section (不适用于 Antigravity) -->
         <div
-          v-if="account.platform !== 'antigravity'"
+          v-if="editingAccount.platform !== 'antigravity'"
           class="border-t border-gray-200 pt-4 dark:border-dark-600"
-          :data-testid="account.platform === 'grok' ? 'grok-model-settings' : undefined"
+          :data-testid="editingAccount.platform === 'grok' ? 'grok-model-settings' : undefined"
         >
           <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
@@ -309,16 +383,16 @@
           <template v-else>
             <!-- Mode Toggle -->
             <div
-              :data-testid="account.platform === 'grok' ? 'grok-model-mode-tabs' : undefined"
-              :class="account.platform === 'grok'
+              :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mode-tabs' : undefined"
+              :class="editingAccount.platform === 'grok'
                 ? 'mb-4 flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-dark-900'
                 : 'mb-4 flex gap-2'"
             >
               <button
                 type="button"
                 @click="modelRestrictionMode = 'whitelist'"
-                :aria-pressed="account.platform === 'grok' ? modelRestrictionMode === 'whitelist' : undefined"
-                :class="account.platform === 'grok'
+                :aria-pressed="editingAccount.platform === 'grok' ? modelRestrictionMode === 'whitelist' : undefined"
+                :class="editingAccount.platform === 'grok'
                   ? [
                       'rounded-lg px-3 py-2 text-sm',
                       modelRestrictionMode === 'whitelist'
@@ -333,7 +407,7 @@
                     ]"
               >
                 <svg
-                  v-if="account.platform !== 'grok'"
+                  v-if="editingAccount.platform !== 'grok'"
                   class="mr-1.5 inline h-4 w-4"
                   fill="none"
                   viewBox="0 0 24 24"
@@ -351,8 +425,8 @@
               <button
                 type="button"
                 @click="modelRestrictionMode = 'mapping'"
-                :aria-pressed="account.platform === 'grok' ? modelRestrictionMode === 'mapping' : undefined"
-                :class="account.platform === 'grok'
+                :aria-pressed="editingAccount.platform === 'grok' ? modelRestrictionMode === 'mapping' : undefined"
+                :class="editingAccount.platform === 'grok'
                   ? [
                       'rounded-lg px-3 py-2 text-sm',
                       modelRestrictionMode === 'mapping'
@@ -367,7 +441,7 @@
                     ]"
               >
                 <svg
-                  v-if="account.platform !== 'grok'"
+                  v-if="editingAccount.platform !== 'grok'"
                   class="mr-1.5 inline h-4 w-4"
                   fill="none"
                   viewBox="0 0 24 24"
@@ -385,13 +459,13 @@
             </div>
 
             <GrokModelDiagnosticsPanel
-              v-if="account.platform === 'grok'"
-              :key="'grok-diagnostics-' + account.id"
+              v-if="editingAccount.platform === 'grok'"
+              :key="'grok-diagnostics-' + editingAccount.id"
               :diagnostics="grokDiagnostics"
               :loading="diagnosticsLoading"
               :dirty="grokDiagnosticsDirty"
               :refresh-failed="diagnosticsRefreshFailed"
-              :can-sync="Boolean(account.id)"
+              :can-sync="!platformChanged && Boolean(editingAccount.id)"
               :syncing="isGrokCatalogSyncing"
               @sync="requestGrokCatalogSync"
             />
@@ -401,9 +475,9 @@
               v-show="modelRestrictionMode === 'whitelist'"
               v-model="allowedModels"
               v-model:model-mappings="modelMappings"
-              :platform="account?.platform || 'anthropic'"
-              :account-id="account?.id"
-              :show-sync-button="account.platform !== 'grok' || !account.id"
+              :platform="editingAccount?.platform || 'anthropic'"
+              :account-id="platformChanged ? undefined : editingAccount?.id"
+              :show-sync-button="editingAccount.platform !== 'grok' || !editingAccount.id"
               @upstream-sync-finished="refreshGrokDiagnostics"
             />
 
@@ -418,11 +492,11 @@
             </div>
 
             <!-- Mapping Mode -->
-            <div v-else :data-testid="account.platform === 'grok' ? 'grok-model-mapping-editor' : undefined">
-              <div :class="account.platform === 'grok' ? 'mb-3' : 'mb-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-900/20'">
-                <p :class="account.platform === 'grok' ? 'text-xs text-gray-500 dark:text-dark-400' : 'text-xs text-purple-700 dark:text-purple-400'">
+            <div v-else :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-editor' : undefined">
+              <div :class="editingAccount.platform === 'grok' ? 'mb-3' : 'mb-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-900/20'">
+                <p :class="editingAccount.platform === 'grok' ? 'text-xs text-gray-500 dark:text-dark-400' : 'text-xs text-purple-700 dark:text-purple-400'">
                   <svg
-                    v-if="account.platform !== 'grok'"
+                    v-if="editingAccount.platform !== 'grok'"
                     class="mr-1 inline h-4 w-4"
                     fill="none"
                     viewBox="0 0 24 24"
@@ -440,7 +514,7 @@
               </div>
 
               <div
-                v-if="account.platform === 'grok'"
+                v-if="editingAccount.platform === 'grok'"
                 class="mb-1.5 grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1.2fr)_2rem] gap-1.5 text-xs text-gray-500 dark:text-dark-400 sm:gap-2"
               >
                 <span>{{ t('admin.accounts.grokModelDiagnostics.requestColumn') }}</span>
@@ -453,20 +527,20 @@
               <div
                 v-for="(mapping, index) in modelMappings"
                 :key="getModelMappingKey(mapping)"
-                :data-testid="account.platform === 'grok' ? 'grok-model-mapping-row' : undefined"
-                :class="account.platform === 'grok'
+                :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-row' : undefined"
+                :class="editingAccount.platform === 'grok'
                   ? 'grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1.2fr)_2rem] items-center gap-1.5 sm:gap-2'
                   : 'flex items-center gap-2'"
               >
                 <input
                   v-model="mapping.from"
                   type="text"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingFromAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingFromAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.requestModel')"
                 />
                 <Icon
-                  v-if="account.platform === 'grok'"
+                  v-if="editingAccount.platform === 'grok'"
                   name="arrowRight"
                   size="sm"
                   aria-hidden="true"
@@ -489,19 +563,19 @@
                 <input
                   v-model="mapping.to"
                   type="text"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingTargetAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingTargetAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.removeMappingAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok'
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.removeMappingAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok'
                     ? 'rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-400 dark:hover:bg-dark-700'
                     : 'rounded-lg p-2 text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20'"
                 >
-                  <Icon v-if="account.platform === 'grok'" name="trash" size="sm" aria-hidden="true" />
+                  <Icon v-if="editingAccount.platform === 'grok'" name="trash" size="sm" aria-hidden="true" />
                   <svg v-else class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path
                       stroke-linecap="round"
@@ -517,8 +591,8 @@
             <button
               type="button"
               @click="addModelMapping"
-              :data-testid="account.platform === 'grok' ? 'grok-model-mapping-add' : undefined"
-              :class="account.platform === 'grok'
+              :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-add' : undefined"
+              :class="editingAccount.platform === 'grok'
                 ? 'mb-3 inline-flex items-center gap-1 py-2 text-xs text-primary-700 dark:text-primary-300'
                 : 'mb-3 w-full rounded-lg border-2 border-dashed border-gray-300 px-4 py-2 text-gray-600 transition-colors hover:border-gray-400 hover:text-gray-700 dark:border-dark-500 dark:text-gray-400 dark:hover:border-dark-400 dark:hover:text-gray-300'"
             >
@@ -604,6 +678,7 @@
               }}
             </p>
           </div>
+          <PoolErrorGuardFields v-if="poolModeEnabled" v-model="poolErrorGuard" :user-id="authStore.user?.id" />
           <div v-if="poolModeEnabled" class="mt-3">
             <label class="input-label">{{ t('admin.accounts.poolModeRetryStatusCodes') }}</label>
             <input
@@ -620,7 +695,7 @@
 
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
-          v-if="isGeminiCustomUpstream"
+          v-if="editingAccount.platform === 'gemini' && geminiUpstreamProtocol === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl)"
           class="border-t border-gray-200 pt-4 dark:border-dark-600"
           data-testid="explicit-cache-upstream-section"
         >
@@ -761,7 +836,7 @@
       </div>
 
       <div
-        v-if="account.platform === 'grok'"
+        v-if="editingAccount.platform === 'grok'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -780,9 +855,32 @@
         </div>
       </div>
 
+      <div
+        v-if="editingAccount.platform === 'grok'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <label class="input-label mb-0">
+              {{ t('admin.accounts.grokSkipServerErrorPause.title') }}
+              <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.grokSkipServerErrorPause" :user-id="authStore.user?.id" />
+            </label>
+            <p id="grok-skip-server-error-pause-hint" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.grokSkipServerErrorPause.hint') }}
+            </p>
+          </div>
+          <Toggle
+            v-model="grokSkipServerErrorPause"
+            data-testid="grok-skip-server-error-pause-toggle"
+            :aria-label="t('admin.accounts.grokSkipServerErrorPause.title')"
+            aria-describedby="grok-skip-server-error-pause-hint"
+          />
+        </div>
+      </div>
+
       <!-- Grok OAuth client-tool prompt cache opt-in -->
       <div
-        v-if="account.platform === 'grok' && account.type === 'oauth'"
+        v-if="editingAccount.platform === 'grok' && editingAccount.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -853,7 +951,7 @@
 
       <!-- Grok OAuth Custom Upstream URL (仅改写转发端点，OAuth 授权/刷新不受影响) -->
       <div
-        v-if="account.platform === 'grok' && account.type === 'oauth'"
+        v-if="editingAccount.platform === 'grok' && editingAccount.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="mb-3 flex items-center justify-between">
@@ -927,7 +1025,10 @@
           </div>
 
           <HeaderOverrideEditor
+
+            :user-id="authStore.user?.id"
             :rows="headerOverrideRows"
+            :allow-variables="headerOverrideAllowVariables"
             @update:rows="headerOverrideRows = $event"
           />
         </div>
@@ -935,9 +1036,9 @@
 
       <!-- OpenAI/Grok OAuth Model Mapping (OAuth 类型没有 apikey 容器，需要独立的模型映射区域) -->
       <div
-        v-if="(account.platform === 'openai' || account.platform === 'grok') && account.type === 'oauth'"
+        v-if="(editingAccount.platform === 'openai' || editingAccount.platform === 'grok') && editingAccount.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
-        :data-testid="account.platform === 'grok' ? 'grok-model-settings' : undefined"
+        :data-testid="editingAccount.platform === 'grok' ? 'grok-model-settings' : undefined"
       >
         <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
@@ -953,16 +1054,16 @@
         <template v-else>
           <!-- Mode Toggle -->
           <div
-            :data-testid="account.platform === 'grok' ? 'grok-model-mode-tabs' : undefined"
-            :class="account.platform === 'grok'
+            :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mode-tabs' : undefined"
+            :class="editingAccount.platform === 'grok'
               ? 'mb-4 flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-dark-900'
               : 'mb-4 flex gap-2'"
           >
             <button
               type="button"
               @click="modelRestrictionMode = 'whitelist'"
-              :aria-pressed="account.platform === 'grok' ? modelRestrictionMode === 'whitelist' : undefined"
-              :class="account.platform === 'grok'
+              :aria-pressed="editingAccount.platform === 'grok' ? modelRestrictionMode === 'whitelist' : undefined"
+              :class="editingAccount.platform === 'grok'
                 ? [
                     'rounded-lg px-3 py-2 text-sm',
                     modelRestrictionMode === 'whitelist'
@@ -981,8 +1082,8 @@
             <button
               type="button"
               @click="modelRestrictionMode = 'mapping'"
-              :aria-pressed="account.platform === 'grok' ? modelRestrictionMode === 'mapping' : undefined"
-              :class="account.platform === 'grok'
+              :aria-pressed="editingAccount.platform === 'grok' ? modelRestrictionMode === 'mapping' : undefined"
+              :class="editingAccount.platform === 'grok'
                 ? [
                     'rounded-lg px-3 py-2 text-sm',
                     modelRestrictionMode === 'mapping'
@@ -1001,13 +1102,13 @@
           </div>
 
           <GrokModelDiagnosticsPanel
-            v-if="account.platform === 'grok'"
-            :key="'grok-diagnostics-' + account.id"
+            v-if="editingAccount.platform === 'grok'"
+            :key="'grok-diagnostics-' + editingAccount.id"
             :diagnostics="grokDiagnostics"
             :loading="diagnosticsLoading"
             :dirty="grokDiagnosticsDirty"
             :refresh-failed="diagnosticsRefreshFailed"
-            :can-sync="Boolean(account.id)"
+            :can-sync="!platformChanged && Boolean(editingAccount.id)"
             :syncing="isGrokCatalogSyncing"
             @sync="requestGrokCatalogSync"
           />
@@ -1017,9 +1118,9 @@
             v-show="modelRestrictionMode === 'whitelist'"
             v-model="allowedModels"
             v-model:model-mappings="modelMappings"
-            :platform="account?.platform || 'anthropic'"
-            :account-id="account?.id"
-            :show-sync-button="account.platform !== 'grok' || !account.id"
+            :platform="editingAccount?.platform || 'anthropic'"
+            :account-id="platformChanged ? undefined : editingAccount?.id"
+            :show-sync-button="editingAccount.platform !== 'grok' || !editingAccount.id"
             @upstream-sync-finished="refreshGrokDiagnostics"
           />
 
@@ -1034,15 +1135,15 @@
           </div>
 
           <!-- Mapping Mode -->
-          <div v-else :data-testid="account.platform === 'grok' ? 'grok-model-mapping-editor' : undefined">
-            <div :class="account.platform === 'grok' ? 'mb-3' : 'mb-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-900/20'">
-              <p :class="account.platform === 'grok' ? 'text-xs text-gray-500 dark:text-dark-400' : 'text-xs text-purple-700 dark:text-purple-400'">
+          <div v-else :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-editor' : undefined">
+            <div :class="editingAccount.platform === 'grok' ? 'mb-3' : 'mb-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-900/20'">
+              <p :class="editingAccount.platform === 'grok' ? 'text-xs text-gray-500 dark:text-dark-400' : 'text-xs text-purple-700 dark:text-purple-400'">
                 {{ t('admin.accounts.mapRequestModels') }}
               </p>
             </div>
 
             <div
-              v-if="account.platform === 'grok'"
+              v-if="editingAccount.platform === 'grok'"
               class="mb-1.5 grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1.2fr)_2rem] gap-1.5 text-xs text-gray-500 dark:text-dark-400 sm:gap-2"
             >
               <span>{{ t('admin.accounts.grokModelDiagnostics.requestColumn') }}</span>
@@ -1054,20 +1155,20 @@
               <div
                 v-for="(mapping, index) in modelMappings"
                 :key="'oauth-' + getModelMappingKey(mapping)"
-                :data-testid="account.platform === 'grok' ? 'grok-model-mapping-row' : undefined"
-                :class="account.platform === 'grok'
+                :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-row' : undefined"
+                :class="editingAccount.platform === 'grok'
                   ? 'grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1.2fr)_2rem] items-center gap-1.5 sm:gap-2'
                   : 'flex items-center gap-2'"
               >
                 <input
                   v-model="mapping.from"
                   type="text"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingFromAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingFromAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.requestModel')"
                 />
                 <Icon
-                  v-if="account.platform === 'grok'"
+                  v-if="editingAccount.platform === 'grok'"
                   name="arrowRight"
                   size="sm"
                   aria-hidden="true"
@@ -1090,19 +1191,19 @@
                 <input
                   v-model="mapping.to"
                   type="text"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingTargetAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.mappingTargetAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok' ? 'input min-w-0 w-full font-mono text-xs' : 'input flex-1'"
                   :placeholder="t('admin.accounts.actualModel')"
                 />
                 <button
                   type="button"
                   @click="removeModelMapping(index)"
-                  :aria-label="account.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.removeMappingAria', { index: index + 1 }) : undefined"
-                  :class="account.platform === 'grok'
+                  :aria-label="editingAccount.platform === 'grok' ? t('admin.accounts.grokModelDiagnostics.removeMappingAria', { index: index + 1 }) : undefined"
+                  :class="editingAccount.platform === 'grok'
                     ? 'rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-400 dark:hover:bg-dark-700'
                     : 'rounded-lg p-2 text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20'"
                 >
-                  <Icon v-if="account.platform === 'grok'" name="trash" size="sm" aria-hidden="true" />
+                  <Icon v-if="editingAccount.platform === 'grok'" name="trash" size="sm" aria-hidden="true" />
                   <svg v-else class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path
                       stroke-linecap="round"
@@ -1118,8 +1219,8 @@
             <button
               type="button"
               @click="addModelMapping"
-              :data-testid="account.platform === 'grok' ? 'grok-model-mapping-add' : undefined"
-              :class="account.platform === 'grok'
+              :data-testid="editingAccount.platform === 'grok' ? 'grok-model-mapping-add' : undefined"
+              :class="editingAccount.platform === 'grok'
                 ? 'mb-3 inline-flex items-center gap-1 py-2 text-xs text-primary-700 dark:text-primary-300'
                 : 'mb-3 w-full rounded-lg border-2 border-dashed border-gray-300 px-4 py-2 text-gray-600 transition-colors hover:border-gray-400 hover:text-gray-700 dark:border-dark-500 dark:text-gray-400 dark:hover:border-dark-400 dark:hover:text-gray-300'"
             >
@@ -1143,7 +1244,7 @@
       </div>
 
       <!-- Upstream fields (only for upstream type) -->
-      <div v-if="account.type === 'upstream'" class="space-y-4">
+      <div v-if="editingAccount.type === 'upstream'" class="space-y-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.upstream.baseUrl') }}</label>
           <input
@@ -1167,7 +1268,7 @@
       </div>
 
       <!-- Vertex Service Account -->
-      <div v-if="(account.platform === 'gemini' || account.platform === 'anthropic') && account.type === 'service_account'" class="space-y-4">
+      <div v-if="(editingAccount.platform === 'gemini' || editingAccount.platform === 'anthropic') && editingAccount.type === 'service_account'" class="space-y-4">
         <div v-if="isVertexAPIKeyMode">
           <label class="input-label">API Key</label>
           <input
@@ -1203,7 +1304,7 @@
             <p class="input-hint">{{ t('admin.accounts.vertexSaJsonEditHint') }}</p>
           </div>
           <div v-if="!isVertexAPIKeyMode || editVertexProjectId.trim()">
-            <label class="input-label">Location</label>
+            <label class="input-label">Location <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.vertexMultiRegion" :user-id="authStore.user?.id" /></label>
             <select
               v-model="editVertexLocation"
               required
@@ -1287,7 +1388,7 @@
 
           <!-- Whitelist Mode -->
           <div v-if="modelRestrictionMode === 'whitelist'">
-            <ModelWhitelistSelector v-model="allowedModels" v-model:model-mappings="modelMappings" :platform="account?.platform || 'anthropic'" :account-id="account?.id" />
+            <ModelWhitelistSelector v-model="allowedModels" v-model:model-mappings="modelMappings" :platform="editingAccount?.platform || 'anthropic'" :account-id="platformChanged ? undefined : editingAccount?.id" />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
               <span v-if="allowedModels.length === 0 && modelMappings.length === 0">{{
@@ -1404,7 +1505,7 @@
       </div>
 
       <!-- Bedrock fields (for bedrock type, both SigV4 and API Key modes) -->
-      <div v-if="account.type === 'bedrock'" class="space-y-4">
+      <div v-if="editingAccount.type === 'bedrock'" class="space-y-4">
         <!-- SigV4 fields -->
         <template v-if="!isBedrockAPIKeyMode">
           <div>
@@ -1594,6 +1695,7 @@
               }}
             </p>
           </div>
+
           <div v-if="poolModeEnabled" class="mt-3">
             <label class="input-label">{{ t('admin.accounts.poolModeRetryStatusCodes') }}</label>
             <input
@@ -1610,7 +1712,7 @@
       </div>
 
       <div
-        v-if="account.platform === 'antigravity' && account.type === 'oauth'"
+        v-if="editingAccount.platform === 'antigravity' && editingAccount.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <label class="input-label">{{ t('admin.accounts.antigravityProjectIdLabel') }}</label>
@@ -1626,7 +1728,7 @@
 
       <!-- Antigravity model restriction (applies to all antigravity types) -->
       <!-- Antigravity 只支持模型映射模式，不支持白名单模式 -->
-      <div v-if="account.platform === 'antigravity'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+      <div v-if="editingAccount.platform === 'antigravity'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
         <!-- Mapping Mode Only (no toggle for Antigravity) -->
@@ -1639,7 +1741,7 @@
             <button
               type="button"
               @click="syncAntigravityUpstreamModels"
-              :disabled="isSyncingAntigravityUpstream || !account?.id"
+              :disabled="isSyncingAntigravityUpstream || !editingAccount?.id"
               class="rounded-lg border border-emerald-200 px-3 py-1.5 text-sm text-emerald-600 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
             >
               {{ isSyncingAntigravityUpstream ? t('admin.accounts.syncUpstreamModelsLoading') : t('admin.accounts.syncUpstreamModels') }}
@@ -1831,6 +1933,7 @@
                     class="input"
                     :placeholder="t('admin.accounts.tempUnschedulable.durationPlaceholder')"
                   />
+                  <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.durationHint') }}</p>
                 </div>
                 <div class="sm:col-span-2">
                   <label class="input-label">{{ t('admin.accounts.tempUnschedulable.scope') }}</label>
@@ -1869,6 +1972,72 @@
                     </button>
                   </div>
                   <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.scopeHint') }}</p>
+                </div>
+                <div class="sm:col-span-2">
+                  <div class="flex items-center gap-2">
+                    <label class="input-label">{{ t('admin.accounts.tempUnschedulable.streamTiming') }}</label>
+                    <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.tempUnschedStreamCountWindow" :user-id="authStore.user?.id" />
+                  </div>
+                  <div
+                    class="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                    role="radiogroup"
+                    :aria-label="t('admin.accounts.tempUnschedulable.streamTiming')"
+                  >
+                    <button
+                      v-for="option in tempUnschedStreamTimingOptions"
+                      :key="option.value"
+                      type="button"
+                      role="radio"
+                      :aria-checked="rule.stream_timing === option.value"
+                      :data-testid="`temp-unsched-stream-${option.value}`"
+                      @click="chooseTempUnschedStreamTiming(rule, option.value)"
+                      :class="[
+                        'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
+                        rule.stream_timing === option.value
+                          ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                          : 'border-gray-200 hover:border-gray-400 dark:border-dark-600 dark:hover:border-gray-600'
+                      ]"
+                    >
+                      <span
+                        :class="[
+                          'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2',
+                          rule.stream_timing === option.value ? 'border-primary-500' : 'border-gray-300 dark:border-dark-500'
+                        ]"
+                      >
+                        <span v-if="rule.stream_timing === option.value" class="h-1.5 w-1.5 rounded-full bg-primary-500" />
+                      </span>
+                      <span>
+                        <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ option.label }}</span>
+                        <span class="text-xs text-gray-500 dark:text-gray-400">{{ option.description }}</span>
+                      </span>
+                    </button>
+                  </div>
+                  <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.streamTimingHint') }}</p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="input-label">{{ t('admin.accounts.tempUnschedulable.triggerCount') }}</label>
+                  <input
+                    v-model.number="rule.trigger_count"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    class="input"
+                    data-testid="temp-unsched-trigger-count"
+                    :placeholder="t('admin.accounts.tempUnschedulable.triggerCountPlaceholder')"
+                  />
+                  <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.triggerCountHint') }}</p>
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="input-label">{{ t('admin.accounts.tempUnschedulable.triggerWindowMinutes') }}</label>
+                  <input
+                    v-model.number="rule.trigger_window_minutes"
+                    type="number"
+                    min="1"
+                    class="input"
+                    data-testid="temp-unsched-trigger-window"
+                    :placeholder="t('admin.accounts.tempUnschedulable.triggerWindowPlaceholder')"
+                  />
+                  <p class="input-hint">{{ t('admin.accounts.tempUnschedulable.triggerWindowHint') }}</p>
                 </div>
                 <div class="sm:col-span-2">
                   <label class="input-label">{{ t('admin.accounts.tempUnschedulable.keywords') }}</label>
@@ -1919,7 +2088,7 @@
       >
         <div class="mb-3 flex items-center justify-between">
           <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
+            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.accountSchedulingThresholds" :user-id="authStore.user?.id" /></label>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.accountSchedulingThresholdOverrideHint') }}
             </p>
@@ -1947,7 +2116,7 @@
 
       <!-- Intercept Warmup Requests (Anthropic/Antigravity) -->
       <div
-        v-if="account?.platform === 'anthropic' || account?.platform === 'antigravity'"
+        v-if="editingAccount?.platform === 'anthropic' || editingAccount?.platform === 'antigravity'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -1982,14 +2151,20 @@
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
           <ProxyAdBanner />
         </div>
-        <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
+        <OpenAIProxySettings v-if="openaiProxySupported"
+          v-model:mode="openaiProxyMode" v-model:single-proxy-id="form.proxy_id" v-model:proxy-ids="openaiProxyIds"
+          :proxies="proxies" :loading="proxiesLoading" :load-error="proxiesLoadError" :current-account-id="editingAccount.id"
+          :user-id="authStore.user?.id" @retry="emit('retry-proxies')" />
+        <ProxySelector v-else v-model="form.proxy_id" :proxies="proxies" />
       </div>
 
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
-        :platform="account.platform"
-        :type="account.type"
+        :platform="editingAccount.platform"
+        :type="editingAccount.type"
       />
+
+      <UpstreamCostGuardCard v-if="show && (editingAccount.type === 'apikey' || editingAccount.type === 'gateway')" :account-id="editingAccount.id" :user-id="authStore.user?.id" />
 
       <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
@@ -2037,7 +2212,7 @@
           </p>
           <p v-if="isNewAPIUpstream" class="input-hint mt-3">{{ t('admin.accounts.upstreamBilling.newAPI.groupRatioHint') }}</p>
           <div
-            v-if="account?.type === 'apikey' && !isNewAPIUpstream"
+            v-if="editingAccount?.type === 'apikey' && !isNewAPIUpstream"
             class="mt-3 flex items-center justify-between gap-3"
           >
             <div class="min-w-0">
@@ -2045,7 +2220,7 @@
                 {{ t('admin.accounts.upstreamBilling.syncRate') }}
               </p>
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                {{ t(account?.extra?.upstream_billing_probe?.data?.billing_mode === 'multi_group' ? 'admin.accounts.upstreamBilling.multiGroupSyncPaused' : 'admin.accounts.upstreamBilling.syncRateHint') }}
+                {{ t(editingAccount?.extra?.upstream_billing_probe?.data?.billing_mode === 'multi_group' ? 'admin.accounts.upstreamBilling.multiGroupSyncPaused' : 'admin.accounts.upstreamBilling.syncRateHint') }}
               </p>
             </div>
             <Toggle
@@ -2056,10 +2231,17 @@
             />
           </div>
         </div>
+        <div class="col-span-full rounded-lg border border-gray-200 p-3 dark:border-dark-600" data-testid="model-auto-sync-setting">
+          <div class="flex items-center justify-between gap-2">
+            <span>{{ t('admin.accounts.modelWhitelistAutoSync') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.modelWhitelistAutoSync" :user-id="authStore.user?.id" /></span>
+            <Toggle v-model="modelWhitelistAutoSync" data-testid="model-auto-sync-toggle" :aria-label="t('admin.accounts.modelWhitelistAutoSync')" />
+          </div>
+          <p class="input-hint">{{ t('admin.accounts.modelWhitelistAutoSyncHint') }}</p>
+        </div>
         <div>
           <div class="mb-2 flex items-center justify-between gap-1">
             <label class="input-label mb-0" for="account-cost-multiplier">{{ t('admin.accounts.costMultiplier') }}</label>
-            <div v-if="account?.type === 'apikey' && !isNewAPIUpstream" class="flex shrink-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
+            <div v-if="editingAccount?.type === 'apikey'" class="flex shrink-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
               <span>{{ t('admin.accounts.costMultiplierAutoSync') }}</span>
               <Toggle
                 v-model="costMultiplierAutoSync"
@@ -2078,8 +2260,18 @@
             required
             class="input"
             data-testid="account-cost-multiplier"
+            :disabled="isNewAPIUpstream && costMultiplierAutoSync"
           />
           <p class="input-hint">{{ t('admin.accounts.costMultiplierHint') }}</p>
+          <fieldset v-if="editingAccount?.type !== 'gateway'" class="mt-3">
+            <legend class="input-label">{{ t('profitOps.imagePurchasePrices') }}</legend>
+            <div class="grid grid-cols-3 gap-2">
+              <label v-for="tier in purchaseTiers" :key="tier">{{ tier }}
+                <input v-model="imagePurchasePrices[tier]" class="input" type="number" min="0" max="1000000" step="any" />
+              </label>
+            </div>
+          </fieldset>
+          <p v-if="isNewAPIUpstream" class="input-hint">{{ t('admin.accounts.upstreamBilling.newAPI.costManagedHint') }}</p>
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.groupBillingRateMultiplier') }}</label>
@@ -2093,18 +2285,26 @@
           />
           <p class="input-hint">{{ t('admin.accounts.groupBillingRateMultiplierHint') }}</p>
         </div>
+        <div v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth'" data-testid="account-rpm-setting">
+          <div class="flex items-center gap-2">
+            <label for="edit-account-rpm-limit" class="input-label">{{ t('admin.accounts.quotaControl.rpmLimit.label') }}</label>
+            <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.accountRPMDefault" :user-id="authStore.user?.id" />
+          </div>
+          <input
+            id="edit-account-rpm-limit"
+            v-model.number="baseRpm"
+            type="number"
+            min="0"
+            max="10000"
+            step="1"
+            class="input"
+            data-testid="account-rpm-limit"
+            placeholder="0"
+          />
+          <p class="input-hint">{{ t('admin.accounts.quotaControl.rpmLimit.editOpenaiHint') }}</p>
+        </div>
       </div>
-      <!-- OpenAI OAuth RPM limit -->
-      <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth'"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-      >
-        <AccountRpmSettings
-          v-model:enabled="rpmLimitEnabled"
-          v-model:base-rpm="baseRpm"
-          strict
-        />
-      </div>
+      <ProbePenaltySettings v-if="editingAccount?.platform === 'anthropic'" v-model:enabled="probePenaltyEnabled" v-model:minimum="probePenaltyMinimum" />
 
       <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="input-label">{{ t('admin.accounts.expiresAt') }}</label>
@@ -2123,7 +2323,7 @@
         </p>
       </div>
 
-      <div v-if="account?.platform === 'openai' && account?.type === 'apikey'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+      <div v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <label class="flex items-center gap-2">
           <input v-model="copilotSDKEnabled" type="checkbox" data-testid="copilot-sdk-toggle" />
           <span>Copilot SDK</span>
@@ -2131,7 +2331,7 @@
         <p class="input-hint">{{ t('admin.accounts.openai.copilotSDKDesc') }}</p>
       </div>
 
-      <div v-if="account?.platform === 'openai' && account?.type === 'oauth' && !isSparkShadow && globalBpsEnabled"
+      <div v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth' && !isSparkShadow && globalBpsEnabled"
         class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="flex items-center justify-between gap-4">
           <div>
@@ -2156,6 +2356,7 @@
           </div>
         </div>
         <p v-if="excelBPSEnabled" class="mt-2 text-xs text-amber-600 dark:text-amber-400">{{ t('admin.accounts.openai.excelBPSNotice') }}</p>
+        <ExcelBPSSearchOptions v-if="excelBPSEnabled" v-model:enabled="excelBPSWebSearch" v-model:automatic="excelBPSWebSearchAuto" class="mt-3" />
         <div v-if="excelBPSEnabled" class="mt-3">
           <label class="flex items-center gap-2">
             <input v-model="excelBPSOmitUnsupportedTools" type="checkbox"
@@ -2215,7 +2416,7 @@
               data-testid="excel-bps-403-target-group" />
           </div>
         </div>
-        <div v-if="excelBPSEnabled" class="mt-3">
+        <div v-if="excelBPSEnabled && openaiProxyMode === 'single'" class="mt-3">
           <label class="flex items-center gap-2">
             <input v-model="excelBPSMihomo" type="checkbox" data-testid="excel-bps-mihomo"
               class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500" />
@@ -2257,7 +2458,7 @@
 
       <!-- OpenAI 自动透传开关（OAuth/API Key） -->
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2269,6 +2470,7 @@
           </div>
           <button
             type="button"
+            data-testid="edit-openai-passthrough-toggle"
             @click="openaiPassthroughEnabled = !openaiPassthroughEnabled"
             :class="[
               'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
@@ -2283,19 +2485,34 @@
             />
           </button>
         </div>
+        <label v-if="openaiPassthroughEnabled" class="mt-3 flex items-start gap-2">
+          <input
+            v-model="openaiPassthroughModelFilterEnabled"
+            type="checkbox"
+            data-testid="edit-openai-passthrough-model-filter"
+            class="mt-1 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          <span class="text-sm">
+            {{ t('admin.accounts.openai.passthroughModelFilter') }}
+            <NewFeatureBadge v-if="authStore.user?.id != null" :notice-id="NEW_FEATURE_NOTICES.passthroughModelFilter" :user-id="authStore.user?.id" />
+            <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.passthroughModelFilterDesc') }}
+            </span>
+          </span>
+        </label>
       </div>
 
-      <OpenAIRequestTimezoneField v-if="account?.platform === 'openai'" v-model="openAIRequestTimezone" />
+      <OpenAIRequestTimezoneField v-if="editingAccount?.platform === 'openai'" v-model="openAIRequestTimezone" />
       <ExtraImageModelsField
-        v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'"
         v-model:models="extraImageModels"
         v-model:prefixes="extraImageModelPrefixes"
       />
-      <ExcelBPSCredentialStatus :state="account?.excel_bps_credential_state" />
+      <ExcelBPSCredentialStatus :state="editingAccount?.excel_bps_credential_state" />
 
       <!-- OpenAI Codex namespace 工具摊平（兼容开关，仅 OAuth） -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2326,7 +2543,7 @@
 
       <!-- OpenAI Codex hosted image_generation bridge policy -->
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="overflow-hidden rounded-lg border border-sky-100 bg-sky-50/60 shadow-sm dark:border-sky-900/50 dark:bg-sky-950/20">
@@ -2386,7 +2603,7 @@
 
       <!-- OpenAI WS Mode 三态（off/ctx_pool/passthrough） -->
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2406,7 +2623,7 @@
       </div>
 
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth'"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div>
@@ -2424,7 +2641,7 @@
 
       <!-- OpenAI APIKey Responses API support mode -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -2459,20 +2676,23 @@
         <div>
           <label class="input-label mb-2 block">{{ t('admin.accounts.openai.endpointCapabilities') }}</label>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label
+            <div
               v-for="option in openAIEndpointCapabilityOptions"
               :key="option.value"
-              class="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-dark-600"
+              class="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-dark-600"
             >
-              <input
-                type="checkbox"
-                class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
-                :data-testid="`openai-endpoint-capability-${option.value}`"
-                :checked="openAIEndpointCapabilities.includes(option.value)"
-                @change="toggleOpenAIEndpointCapability(option.value, $event)"
-              />
-              <span class="text-gray-700 dark:text-gray-200">{{ option.label }}</span>
-            </label>
+              <label class="flex flex-1 cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
+                  :data-testid="`openai-endpoint-capability-${option.value}`"
+                  :checked="openAIEndpointCapabilities.includes(option.value)"
+                  @change="toggleOpenAIEndpointCapability(option.value, $event)"
+                />
+                <span class="text-gray-700 dark:text-gray-200">{{ option.label }}</span>
+              </label>
+              <NewFeatureBadge v-if="option.value === 'videos'" :notice-id="NEW_FEATURE_NOTICES.openaiVideos" :user-id="authStore.user?.id" />
+            </div>
           </div>
           <p class="input-hint">{{ t('admin.accounts.openai.endpointCapabilitiesDesc') }}</p>
         </div>
@@ -2480,7 +2700,7 @@
 
       <!-- OpenAI APIKey images: backfill b64_json from url -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div>
@@ -2510,7 +2730,7 @@
       </div>
 
       <div
-        v-if="account?.type === 'apikey'"
+        v-if="editingAccount?.type === 'apikey'"
         class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div>
@@ -2528,13 +2748,13 @@
       </div>
 
       <OllamaCloudUsageSettings
-        v-if="account?.ollama_cloud_usage?.eligible"
-        :account="account"
+        v-if="editingAccount?.ollama_cloud_usage?.eligible"
+        :account="editingAccount"
         @updated="handleOllamaCloudUsageUpdated"
       />
 
       <section
-        v-if="account?.opencode_go_usage?.eligible"
+        v-if="editingAccount?.opencode_go_usage?.eligible"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
         data-testid="opencode-go-usage-settings"
       >
@@ -2620,7 +2840,7 @@
 
       <!-- Anthropic API Key 自动透传开关 -->
       <div
-        v-if="account?.platform === 'anthropic' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'anthropic' && editingAccount?.type === 'apikey'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2648,9 +2868,43 @@
         </div>
       </div>
 
+      <!-- Anthropic API Key 按请求 TTL 计费开关 -->
+      <div
+        v-if="editingAccount?.platform === 'anthropic' && editingAccount?.type === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="flex items-center gap-2">
+              <label class="input-label mb-0">{{ t('admin.accounts.anthropic.cacheTtlBillingFromRequest') }}</label>
+              <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.cacheTtlBillingFromRequest" :user-id="authStore.user?.id" />
+            </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.anthropic.cacheTtlBillingFromRequestDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="cache-ttl-billing-from-request-toggle"
+            @click="cacheTtlBillingFromRequestEnabled = !cacheTtlBillingFromRequestEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              cacheTtlBillingFromRequestEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                cacheTtlBillingFromRequestEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Anthropic API Key 抹除 Claude Code 身份开关 -->
       <div
-        v-if="account?.platform === 'anthropic' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'anthropic' && editingAccount?.type === 'apikey'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2680,7 +2934,7 @@
 
       <!-- Anthropic API Key 模拟 Claude Code 客户端开关（与抹除身份互斥） -->
       <div
-        v-if="account?.platform === 'anthropic' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'anthropic' && editingAccount?.type === 'apikey'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2723,7 +2977,7 @@
       </div>
 
       <div
-        v-if="account?.platform === 'anthropic' && account?.type === 'apikey'"
+        v-if="editingAccount?.platform === 'anthropic' && editingAccount?.type === 'apikey'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -2742,7 +2996,7 @@
 
       <!-- Anthropic / OpenAI API Key: Web Search Emulation (hidden when global disabled) -->
       <div
-        v-if="(account?.platform === 'anthropic' || account?.platform === 'openai') && account?.type === 'apikey' && webSearchGlobalEnabled"
+        v-if="(editingAccount?.platform === 'anthropic' || editingAccount?.platform === 'openai') && editingAccount?.type === 'apikey' && webSearchGlobalEnabled"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2762,7 +3016,7 @@
 
       <!-- 配额控制 (Anthropic apikey/bedrock: 配额限制 + 亲和) -->
       <div
-        v-if="account?.platform === 'anthropic' && (account?.type === 'apikey' || account?.type === 'bedrock')"
+        v-if="editingAccount?.platform === 'anthropic' && (editingAccount?.type === 'apikey' || editingAccount?.type === 'bedrock')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
         <div class="mb-3">
@@ -2813,7 +3067,7 @@
       </div>
       <!-- 配额控制 (非 Anthropic apikey/bedrock，以及 Vertex service_account) -->
       <div
-        v-else-if="supportsAccountQuota(account?.type)"
+        v-else-if="supportsAccountQuota(editingAccount?.type)"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
         <div class="mb-3">
@@ -2865,7 +3119,7 @@
 
       <!-- OpenAI API 长上下文计费开关 -->
       <div
-        v-if="account?.platform === 'openai' && !isSparkShadow && !hideAccountLongContextBilling && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-if="editingAccount?.platform === 'openai' && !isSparkShadow && !hideAccountLongContextBilling && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -2896,8 +3150,57 @@
         </div>
       </div>
 
+      <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'apikey'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <label
+              id="edit-openai-ignore-default-service-tier-downgrade-label"
+              class="input-label mb-0"
+            >
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngrade') }}
+              <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.openaiRelayIgnoreDefaultTier" :user-id="authStore.user?.id" />
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="openai-ignore-default-service-tier-downgrade-toggle"
+            role="switch"
+            aria-labelledby="edit-openai-ignore-default-service-tier-downgrade-label"
+            :disabled="!isCustomOpenAIBaseUrl(editBaseUrl)"
+            :aria-checked="ignoreDefaultTierDowngrade"
+            @click="openAIIgnoreDefaultServiceTierDowngradeEnabled = !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              'disabled:cursor-not-allowed disabled:opacity-50',
+              ignoreDefaultTierDowngrade ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                ignoreDefaultTierDowngrade ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <p
+          v-if="isCustomOpenAIBaseUrl(editBaseUrl) && !openAIIgnoreDefaultServiceTierDowngradeEnabled"
+          class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+          data-testid="openai-ignore-default-service-tier-downgrade-custom-base-url-hint"
+        >
+          {{ t('admin.accounts.openai.ignoreDefaultServiceTierDowngradeCustomBaseUrlHint') }}
+        </p>
+      </div>
+
+      <div
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'apikey'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -2929,7 +3232,7 @@
       </div>
 
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between">
@@ -2985,7 +3288,7 @@
 
       <!-- Codex 292 门票状态（仅 OpenAI OAuth） -->
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token') && codexTurnTickets.length"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token') && codexTurnTickets.length"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <label class="input-label mb-0">{{ t('admin.accounts.openai.codexTurnTicket') }}</label>
@@ -3012,9 +3315,41 @@
         </div>
       </div>
 
+      <div
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token')"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }} <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.codexRequestCompression" :user-id="authStore.user?.id" /></label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="edit-codex-request-compression-toggle"
+            :aria-checked="codexRequestCompressionEnabled"
+            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth'"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -3032,7 +3367,7 @@
 
       <!-- OpenAI 订阅档位手动覆盖（Plus/Pro/Free），仅 OAuth 非影子账号 -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth' && !isSparkShadow"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth' && !isSparkShadow"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
@@ -3049,7 +3384,7 @@
       </div>
 
       <div
-        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-if="editingAccount?.platform === 'openai' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token' || editingAccount?.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
         <div class="flex items-center justify-between">
@@ -3066,11 +3401,11 @@
         <div class="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300">
           <span class="font-medium">{{ t(openAICompactStatusKey) }}</span>
           <span
-            v-if="account?.extra?.openai_compact_checked_at"
+            v-if="editingAccount?.extra?.openai_compact_checked_at"
             class="ml-2 text-gray-500 dark:text-gray-400"
           >
             {{ t('admin.accounts.openai.compactLastChecked') }}:
-            {{ formatDateTime(new Date(String(account.extra.openai_compact_checked_at))) }}
+            {{ formatDateTime(new Date(String(editingAccount.extra.openai_compact_checked_at))) }}
           </span>
         </div>
         <div>
@@ -3135,7 +3470,7 @@
       </div>
 
       <div
-        v-if="account?.platform === 'openai'"
+        v-if="editingAccount?.platform === 'openai'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
         <div class="space-y-2">
@@ -3213,13 +3548,14 @@
       </div>
 
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth' && !isSparkShadow"
+        v-if="editingAccount?.platform === 'openai' && editingAccount?.type === 'oauth' && !isSparkShadow"
         class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600"
         data-testid="auto-reset-credit-settings"
       >
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0">
             <label class="input-label mb-0">{{ t('admin.accounts.autoResetCredit.title') }}</label>
+            <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.openaiAutoResetWindows" :user-id="authStore.user?.id" />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.autoResetCredit.hint') }}
             </p>
@@ -3243,6 +3579,16 @@
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
+            <label class="mb-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="autoResetCredit5hSelected"
+                type="checkbox"
+                class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
+                :disabled="!autoResetCreditEnabled"
+                data-testid="auto-reset-credit-5h-condition"
+              />
+              {{ t('admin.accounts.autoResetCredit.condition5h') }}
+            </label>
             <label class="input-label">{{ t('admin.accounts.autoResetCredit.threshold5h') }}</label>
             <input
               v-model.number="autoResetCredit5hThreshold"
@@ -3251,11 +3597,21 @@
               max="100"
               step="0.1"
               class="input"
-              :disabled="!autoResetCreditEnabled"
+              :disabled="!autoResetCreditEnabled || !autoResetCredit5hSelected"
               data-testid="auto-reset-credit-5h-threshold"
             />
           </div>
           <div>
+            <label class="mb-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="autoResetCredit7dSelected"
+                type="checkbox"
+                class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-500"
+                :disabled="!autoResetCreditEnabled"
+                data-testid="auto-reset-credit-7d-condition"
+              />
+              {{ t('admin.accounts.autoResetCredit.condition7d') }}
+            </label>
             <label class="input-label">{{ t('admin.accounts.autoResetCredit.threshold7d') }}</label>
             <input
               v-model.number="autoResetCredit7dThreshold"
@@ -3264,7 +3620,7 @@
               max="100"
               step="0.1"
               class="input"
-              :disabled="!autoResetCreditEnabled"
+              :disabled="!autoResetCreditEnabled || !autoResetCredit7dSelected"
               data-testid="auto-reset-credit-7d-threshold"
             />
           </div>
@@ -3274,7 +3630,7 @@
 
       <!-- 配额控制 (Anthropic OAuth/SetupToken: 亲和 + 窗口费用 + 会话 + RPM 等) -->
       <div
-        v-if="account?.platform === 'anthropic' && (account?.type === 'oauth' || account?.type === 'setup-token')"
+        v-if="editingAccount?.platform === 'anthropic' && (editingAccount?.type === 'oauth' || editingAccount?.type === 'setup-token')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
         <div class="mb-3">
@@ -3576,7 +3932,7 @@
         </div>
 
         <!-- Mixed Scheduling (only for antigravity accounts, read-only in edit mode) -->
-        <div v-if="account?.platform === 'antigravity'" class="flex items-center gap-2">
+        <div v-if="editingAccount?.platform === 'antigravity'" class="flex items-center gap-2">
           <label class="flex cursor-not-allowed items-center gap-2 opacity-60">
             <input
               type="checkbox"
@@ -3588,24 +3944,17 @@
               {{ t('admin.accounts.mixedScheduling') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <!-- Tooltip（向下显示避免被弹窗裁剪） -->
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.mixedSchedulingTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.mixedSchedulingTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
-        <div v-if="account?.platform === 'antigravity'" class="mt-3 flex items-center gap-2">
+        <div v-if="editingAccount?.platform === 'antigravity'" class="mt-3 flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
@@ -3616,21 +3965,15 @@
               {{ t('admin.accounts.allowOverages') }}
             </span>
           </label>
-          <div class="group relative">
-            <span
-              class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
-            >
-              ?
-            </span>
-            <div
-              class="pointer-events-none absolute left-0 top-full z-[100] mt-1.5 w-72 rounded bg-gray-900 px-3 py-2 text-xs text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-gray-700"
-            >
-              {{ t('admin.accounts.allowOveragesTooltip') }}
-              <div
-                class="absolute bottom-full left-3 border-4 border-transparent border-b-gray-900 dark:border-b-gray-700"
-              ></div>
-            </div>
-          </div>
+          <HelpTooltip :content="t('admin.accounts.allowOveragesTooltip')" width-class="w-72">
+            <template #trigger>
+              <span
+                class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-200 text-xs text-gray-500 hover:bg-gray-300 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500"
+              >
+                ?
+              </span>
+            </template>
+          </HelpTooltip>
         </div>
       </div>
 
@@ -3638,7 +3981,7 @@
       <GroupSelector
         v-model="form.group_ids"
         :groups="selectableGroups"
-        :platform="account?.platform"
+        :platform="editingAccount?.platform"
         :mixed-scheduling="mixedScheduling"
         data-tour="account-form-groups"
       />
@@ -3646,14 +3989,14 @@
       <AccountGroupModelLimits
         v-model="groupAllowedModels"
         :groups="groupsForModelLimits"
-        :platform="account?.platform"
-        :account-id="account?.id"
+        :platform="editingAccount?.platform"
+        :account-id="platformChanged ? undefined : editingAccount?.id"
       />
 
     </form>
 
     <template #footer>
-      <div v-if="account" class="flex justify-end gap-3">
+      <div v-if="editingAccount" class="flex justify-end gap-3">
         <button @click="handleClose" type="button" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
@@ -3704,7 +4047,16 @@
 </template>
 
 <script setup lang="ts">
+import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
+import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, readGeminiUpstreamProtocol, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
+
+import UpstreamCostGuardCard from './UpstreamCostGuardCard.vue'
+import { listPlatforms, platformDisplayName } from '@/constants/platformCatalog'
+import { platformAccountDraft } from './accountPlatformChange'
+import NativeCNPlatformsNotice from '@/components/common/NativeCNPlatformsNotice.vue'
 import QwenPlatformNotice from '@/components/common/QwenPlatformNotice.vue'
+import QwenCacheSettings from './QwenCacheSettings.vue'
+import { applyQwenCacheSettings } from './qwenCacheSettings'
 import OpenAIRequestTimezoneField from '@/components/account/OpenAIRequestTimezoneField.vue'
 import ExtraImageModelsField from '@/components/account/ExtraImageModelsField.vue'
 import { parseExtraImageModels, readExtraImageModels } from '@/utils/extraImageModels'
@@ -3713,18 +4065,23 @@ import OpenAIAuthConnections from './OpenAIAuthConnections.vue'
 import ExcelBPSCredentialStatus from './ExcelBPSCredentialStatus.vue'
 import { DEFAULT_ACCOUNT_COST_MULTIPLIER, isValidAccountCostMultiplier, readAccountCostMultiplier } from '@/utils/accountCost'
 
-import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { ref, shallowRef, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ExcelBPSModeSwitches from './ExcelBPSModeSwitches.vue'
+import ExcelBPSSearchOptions from './ExcelBPSSearchOptions.vue'
 import type { ExcelBPSMode } from '@/utils/excelBPSDefaults'
 import { useExcelBPSDefaults } from '@/composables/useExcelBPSDefaults'
 import { DEFAULT_BPS_RECOVERY_INTERVAL_MINUTES, MAX_BPS_RECOVERY_INTERVAL_MINUTES, isValidBPSRecoveryInterval, bpsRecoveryIntervalOrDefault } from '@/utils/excelBPSRecovery'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import GatewayAccountFields from './GatewayAccountFields.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import ProbePenaltySettings from './ProbePenaltySettings.vue'
+import OpenAIProxySettings from '@/components/account/OpenAIProxySettings.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 
 import { adminAPI } from '@/api/admin'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import { useAccountAutoBPS } from '@/composables/useAccountAutoBPS'
 import type {
@@ -3742,7 +4099,8 @@ import type {
   GrokModelDiagnostics,
   OpenCodeGoUsageState,
   OpenCodeGoUsageWindow,
-  TempUnschedulableScope
+  TempUnschedulableScope,
+  TempUnschedulableStreamTiming
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountUpstreamChannelBinding from './AccountUpstreamChannelBinding.vue'
@@ -3750,7 +4108,10 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
+import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import PoolErrorGuardFields from './PoolErrorGuardFields.vue'
+import { readPoolErrorGuard, validPoolErrorGuard, applyPoolErrorGuard } from '@/utils/poolErrorGuard'
 import AccountRpmSettings from '@/components/account/AccountRpmSettings.vue'
 import { applyAccountRPMSettings } from '@/components/account/accountRpm'
 import Icon from '@/components/icons/Icon.vue'
@@ -3758,6 +4119,7 @@ import ProxySelector from '@/components/common/ProxySelector.vue'
 import ProxyAdBanner from '@/components/common/ProxyAdBanner.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
+import GatewayModelSettings from '@/components/account/GatewayModelSettings.vue'
 import AccountGroupModelLimits from '@/components/account/AccountGroupModelLimits.vue'
 import AccountAutoBPSSection from '@/components/account/AccountAutoBPSSection.vue'
 import {
@@ -3786,8 +4148,10 @@ import {
   buildPlanTypeOptions,
   cloneOpenCodeGoProtocolRules,
   defaultOpenCodeProtocolRules,
+  defaultProviderApiProtocol,
   defaultProviderProtocolRules,
   isMultiProtocolApiKeyPlatform,
+  parseOllamaMonthlyCreditUsd,
   parseOpenCodeGoProtocolRules,
   providerAccountModes,
   providerModeLabel,
@@ -3825,6 +4189,10 @@ import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 import { getAccountExpiryTimestamp } from '@/components/account/accountExpiry'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
+import {
+  OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
+  isCustomOpenAIBaseUrl
+} from '@/components/account/openaiServiceTierBilling'
 import { DEFAULT_EXCEL_BPS_MODELS, VERTEX_LOCATION_OPTIONS } from '@/constants/account'
 import {
   OPENAI_WS_MODE_CTX_POOL,
@@ -3849,12 +4217,39 @@ interface Props {
   show: boolean
   account: Account | null
   proxies: Proxy[]
+  proxiesLoading?: boolean
+  proxiesLoadError?: boolean
   groups: AdminGroup[]
 }
 
 const props = defineProps<Props>()
+// Keep the persisted prop intact while all platform-specific form sections use
+// the same draft. Cancel/reopen restores the source account.
+const editingAccount = shallowRef<Account | null>(props.account)
+const domesticRouteAutoSchedule = ref(false)
+const supportsDomesticRouteProbe = computed(() => {
+  const a = editingAccount.value
+  return a?.type === 'apikey' && (a.platform === 'qwen' || isCNProviderPlatform(a.platform))
+})
+const platformChanged = computed(() => editingAccount.value?.platform !== props.account?.platform)
+const platformOptions = computed(() => {
+  const source = props.account
+  if (!source) return []
+  const authMode = source.credentials?.auth_mode
+  const portableServiceAccount = authMode === undefined ||
+    (typeof authMode === 'string' && authMode.trim() === 'service_account')
+  const candidates = source.parent_account_id != null ? [] : listPlatforms().filter(spec =>
+    source.type === 'apikey' ? spec.id !== 'antigravity' :
+      source.type === 'service_account' && portableServiceAccount && ['anthropic', 'gemini'].includes(source.platform) && ['anthropic', 'gemini'].includes(spec.id)
+  )
+  if (!candidates.some(spec => spec.id === source.platform)) {
+    return [{ value: source.platform, label: platformDisplayName(source.platform) }]
+  }
+  return candidates.map(spec => ({ value: spec.id, label: spec.display_name }))
+})
 const emit = defineEmits<{
   close: []
+  'retry-proxies': []
   updated: [account: Account]
 }>()
 
@@ -3862,14 +4257,15 @@ const { t } = useI18n()
 const siwcEnabled = ref(false)
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const gatewayKind = ref<'sub2api' | 'new_api'>('sub2api')
 const globalBpsEnabled = computed(() => appStore.cachedPublicSettings?.excel_bps_enabled !== false)
 const globalPrismEnabled = computed(() => appStore.cachedPublicSettings?.prism_browser_enabled === true)
 const browserTimeZone = getBrowserTimeZone()
 
 const selectableGroups = computed(() => {
   const groups = new Map<number, Group>(props.groups.map(group => [group.id, group]))
-  const assignedIds = new Set(props.account?.group_ids ?? [])
-  for (const group of props.account?.groups ?? []) {
+  const assignedIds = new Set(editingAccount.value?.group_ids ?? [])
+  for (const group of editingAccount.value?.groups ?? []) {
     if (assignedIds.has(group.id) && !groups.has(group.id)) {
       groups.set(group.id, group)
     }
@@ -3889,23 +4285,24 @@ const groupsForModelLimits = computed(() => {
 
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
-const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+const isSparkShadow = computed(() => editingAccount.value?.parent_account_id != null)
 
 // 「降智后自动开启 BPS」与后端 QualityBPSEligible 一致：只有普通 ChatGPT OAuth 母账号（不含 PAT、Agent Identity）。
 const autoBPS = useAccountAutoBPS()
-const autoBPSSupported = computed(() => {
-  const account = props.account
+const openaiProxySupported = computed(() => {
+  const account = editingAccount.value
   if (account?.platform !== 'openai' || account.type !== 'oauth' || isSparkShadow.value) return false
   const credentials = (account.credentials ?? {}) as Record<string, unknown>
   const modes = [credentials.auth_mode, credentials.openai_auth_mode].map(mode => String(mode ?? '').trim().toLowerCase())
   return !modes.some(mode => mode === 'agentidentity' || mode === 'personalaccesstoken' || mode === 'personal_access_token')
 })
-watch(() => [props.show, props.account?.id, autoBPSSupported.value] as const, ([show, id, supported]) => {
+const autoBPSSupported = openaiProxySupported
+watch(() => [props.show, editingAccount.value?.id, autoBPSSupported.value] as const, ([show, id, supported]) => {
   if (show && id && supported) void autoBPS.load(id)
   else autoBPS.reset()
 }, { immediate: true })
 
-const codexTurnTickets = computed(() => props.account?.codex_turn_tickets ?? [])
+const codexTurnTickets = computed(() => editingAccount.value?.codex_turn_tickets ?? [])
 
 function formatCodexTicketRemaining(seconds: number) {
   const total = Math.max(0, Math.floor(seconds || 0))
@@ -3919,11 +4316,12 @@ const hideAccountLongContextBilling = computed(() => {
 })
 
 const handleOllamaCloudUsageUpdated = (state: OllamaCloudUsageState) => {
-  if (props.account) emit('updated', { ...props.account, ollama_cloud_usage: state })
+  if (platformChanged.value) return
+  if (editingAccount.value) emit('updated', { ...editingAccount.value, ollama_cloud_usage: state })
 }
 
 // OpenCode Go usage panel state
-const opencodeGoState = ref<OpenCodeGoUsageState | null>(props.account?.opencode_go_usage ?? null)
+const opencodeGoState = ref<OpenCodeGoUsageState | null>(editingAccount.value?.opencode_go_usage ?? null)
 const opencodeGoLoading = ref(false)
 const opencodeGoSaving = ref(false)
 const opencodeGoRefreshing = ref(false)
@@ -3952,14 +4350,15 @@ const opencodeGoWindowSummary = (window?: OpenCodeGoUsageWindow) => {
 }
 
 const applyOpenCodeGoState = (next: OpenCodeGoUsageState) => {
+  if (platformChanged.value) return
   opencodeGoState.value = next
-  if (props.account) emit('updated', { ...props.account, opencode_go_usage: next })
+  if (editingAccount.value) emit('updated', { ...editingAccount.value, opencode_go_usage: next })
 }
 
 const loadOpenCodeGoUsage = async () => {
   opencodeGoLoading.value = true
   try {
-    applyOpenCodeGoState(await adminAPI.accounts.getOpenCodeGoUsage(props.account!.id))
+    applyOpenCodeGoState(await adminAPI.accounts.getOpenCodeGoUsage(editingAccount.value!.id))
   } catch (error) {
     appStore.showError(extractApiErrorMessage(error, t('admin.accounts.opencodeGo.loadFailed')))
   } finally {
@@ -3970,7 +4369,7 @@ const loadOpenCodeGoUsage = async () => {
 const setOpenCodeGoAutoRefresh = async (enabled: boolean) => {
   opencodeGoSaving.value = true
   try {
-    applyOpenCodeGoState(await adminAPI.accounts.setOpenCodeGoUsageAutoRefresh(props.account!.id, enabled))
+    applyOpenCodeGoState(await adminAPI.accounts.setOpenCodeGoUsageAutoRefresh(editingAccount.value!.id, enabled))
   } catch (error) {
     appStore.showError(extractApiErrorMessage(error, t('admin.accounts.opencodeGo.autoRefreshFailed')))
   } finally {
@@ -3981,7 +4380,7 @@ const setOpenCodeGoAutoRefresh = async (enabled: boolean) => {
 const refreshOpenCodeGoUsage = async () => {
   opencodeGoRefreshing.value = true
   try {
-    applyOpenCodeGoState(await adminAPI.accounts.refreshOpenCodeGoUsage(props.account!.id))
+    applyOpenCodeGoState(await adminAPI.accounts.refreshOpenCodeGoUsage(editingAccount.value!.id))
     appStore.showSuccess(t('admin.accounts.opencodeGo.refreshSuccess'))
   } catch (error) {
     appStore.showError(extractI18nErrorMessage(
@@ -3995,14 +4394,24 @@ const refreshOpenCodeGoUsage = async () => {
   }
 }
 
-watch(() => props.account?.id, () => {
-  opencodeGoState.value = props.account?.opencode_go_usage ?? null
+watch(() => editingAccount.value?.id, () => {
+  opencodeGoState.value = editingAccount.value?.opencode_go_usage ?? null
   if (opencodeGoState.value && !opencodeGoState.value.snapshot) void loadOpenCodeGoUsage()
 })
 
 onMounted(() => {
   if (opencodeGoState.value && !opencodeGoState.value.snapshot) void loadOpenCodeGoUsage()
 })
+
+// Platform-specific hint for Base URL
+const baseUrlHint = computed(() => {
+  if (!editingAccount.value) return t('admin.accounts.baseUrlHint')
+  if (editingAccount.value.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
+  if (editingAccount.value.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
+  if (editingAccount.value.platform === 'grok') return ''
+  return t('admin.accounts.baseUrlHint')
+})
+
 
 const antigravityPresetMappings = computed(() => getPresetMappingsByPlatform('antigravity'))
 const bedrockPresets = computed(() => getPresetMappingsByPlatform('bedrock'))
@@ -4020,20 +4429,19 @@ interface TempUnschedRuleForm {
   description: string
   // 作用范围：account 暂停整个账号，model 只冷却本次请求的模型。
   scope: TempUnschedulableScope
+  stream_timing: TempUnschedulableStreamTiming
+  // 旧规则没有 stream_timing。表单可以按历史行为回显，但只有操作者改过这个选项，
+  // 或规则本来就写了明确值，保存时才把 stream_timing 写回去。
+  stream_timing_explicit: boolean
+  trigger_count: number
+  trigger_window_minutes: number
 }
 
 // State
 const submitting = ref(false)
-const editBaseUrl = ref('')
-const isGeminiCustomUpstream = computed(() => {
-  if (props.account?.platform !== 'gemini' || props.account.type !== 'apikey') return false
-  const replacement = editBaseUrl.value.trim()
-  if (replacement) return !isOfficialGeminiBaseUrl(replacement)
-  const saved = props.account.credentials_status?.gemini_third_party_base_url
-  if (typeof saved === 'boolean') return saved
-  const legacy = (props.account.credentials as Record<string, unknown> | undefined)?.base_url
-  return !isOfficialGeminiBaseUrl(typeof legacy === 'string' ? legacy : '')
-})
+const geminiUpstreamProtocol = ref<GeminiUpstreamProtocol>('gemini')
+const geminiUpstreamURLs = ref(emptyGeminiProtocolURLs())
+const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 const prismBrowserEnabled = ref(false)
 const prismSupportedModels = ['gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-luna']
@@ -4044,27 +4452,32 @@ const prismBrowserModels = ref<string[]>([...prismSupportedModels])
 // 二者均可修正（早期创建的账号可能存错默认值），切换时重置 base_url 预置。
 // 覆盖全部多协议 API Key 供应商（国产厂商、OpenCode 与走通用表单的供应商）。
 const isCNApiKeyAccount = computed(
-  () => props.account?.type === 'apikey' && isMultiProtocolApiKeyPlatform(props.account.platform)
+  () => editingAccount.value?.type === 'apikey' && isMultiProtocolApiKeyPlatform(editingAccount.value.platform)
 )
 // 前端没有专属界面、走通用表单的多协议供应商：模式 / 协议 / 默认端点来自 profile。
 const isGenericMultiProtocolAccount = computed(
   () =>
     isCNApiKeyAccount.value &&
-    !isCNProviderPlatform(props.account?.platform ?? '') &&
-    props.account?.platform !== 'opencode_go'
+    !isCNProviderPlatform(editingAccount.value?.platform ?? '') &&
+    editingAccount.value?.platform !== 'opencode_go'
 )
-const genericAccountModes = computed(() => providerAccountModes(props.account?.platform ?? ''))
+const genericAccountModes = computed(() => providerAccountModes(editingAccount.value?.platform ?? ''))
+// Ollama Cloud credits 模式的月度信用额度（USD）输入；仅 credits 模式写入凭据。
+const editOllamaMonthlyCreditUsd = ref('60')
+const isOllamaCreditsAccount = computed(
+  () => isGenericMultiProtocolAccount.value && editingAccount.value?.platform === 'ollama_cloud' && editAccountMode.value === 'ollama_credits'
+)
 // CnBaseUrlPresets 的 platform prop 是平台字面量联合类型，模板里不能写
 // `as` 断言（其中的 `|` 会被 eslint 误判为 Vue2 filter 语法），经此 computed 传递。
 const cnPresetPlatform = computed<CnProviderPlatform>(() => {
-  const platform = props.account?.platform
+  const platform = editingAccount.value?.platform
   if (isCNProviderPlatform(platform ?? '')) {
     return platform as CnProviderPlatform
   }
   return 'kimi'
 })
 const adaptivePresetPlatform = computed<string>(() => {
-  if (isCNApiKeyAccount.value) return props.account!.platform
+  if (isCNApiKeyAccount.value) return editingAccount.value!.platform
   return cnPresetPlatform.value
 })
 const editApiProtocol = ref<CnApiProtocol>('adaptive')
@@ -4075,7 +4488,7 @@ const editOpenCodeAccountMode = ref<OpenCodeAccountMode>('go')
 // 国产厂商的接入模式只有 payg / coding。
 const cnPresetMode = computed<CnAccountMode>(() => (editAccountMode.value === 'coding' ? 'coding' : 'payg'))
 function currentOpenCodeOrCNMode(): string {
-  return props.account?.platform === 'opencode_go' ? editOpenCodeAccountMode.value : editAccountMode.value
+  return editingAccount.value?.platform === 'opencode_go' ? editOpenCodeAccountMode.value : editAccountMode.value
 }
 // 智谱团队版 Coding Plan：组织/项目 ID，写入 credentials 供额度探测切换团队端点
 const editZhipuOrganization = ref('')
@@ -4097,7 +4510,7 @@ const syncingForm = ref(false)
 const cnAccountModeOptions = computed<Array<{ value: CnAccountMode; labelKey: 'payg' | 'coding' }>>(
   () => {
     // DeepSeek 无 coding 套餐（与创建弹窗一致），仅保留按量付费。
-    if (props.account?.platform === 'deepseek') {
+    if (editingAccount.value?.platform === 'deepseek') {
       return [{ value: 'payg', labelKey: 'payg' }]
     }
     return [
@@ -4113,7 +4526,7 @@ const NATIVE_PROTOCOL_LABEL_KEYS: Record<CnNativeApiProtocol, string> = {
 }
 // 当前供应商与接入模式提供原生端点的协议（profile 中有默认基址的协议）。
 const editAdaptiveProtocolOptions = computed<Array<{ value: CnNativeApiProtocol; labelKey: string }>>(() =>
-  providerNativeProtocols(props.account?.platform ?? '', currentOpenCodeOrCNMode()).map(value => ({
+  providerNativeProtocols(editingAccount.value?.platform ?? '', currentOpenCodeOrCNMode()).map(value => ({
     value,
     labelKey: NATIVE_PROTOCOL_LABEL_KEYS[value]
   }))
@@ -4138,25 +4551,29 @@ watch(editApiProtocol, (protocol, previousProtocol) => {
   }
   if (previousProtocol === 'adaptive') {
     editBaseUrl.value = editAdaptiveBaseUrls.value[protocol] ||
-      (hasStoredAdaptiveBaseUrls.value ? '' : defaultCNBaseUrl(props.account!.platform, currentOpenCodeOrCNMode(), protocol))
+      defaultCNBaseUrl(editingAccount.value!.platform, currentOpenCodeOrCNMode(), protocol)
     return
   }
-  editBaseUrl.value = defaultCNBaseUrl(props.account!.platform, currentOpenCodeOrCNMode(), protocol)
+  const previousDefault = defaultCNBaseUrl(editingAccount.value!.platform, currentOpenCodeOrCNMode(), previousProtocol)
+  const nextDefault = defaultCNBaseUrl(editingAccount.value!.platform, currentOpenCodeOrCNMode(), protocol)
+  if (!editBaseUrl.value.trim() || editBaseUrl.value.trim() === previousDefault) {
+    editBaseUrl.value = nextDefault
+  }
 })
 watch(editAccountMode, (mode, previousMode) => {
   if (!isCNApiKeyAccount.value || syncingForm.value) return
-  if (props.account?.platform === 'opencode_go') return
+  if (editingAccount.value?.platform === 'opencode_go') return
   // 供应商没有的接入模式（如 deepseek 无 coding 套餐）防御性回退默认模式（UI 已隐藏该选项）。
-  const effectiveMode = resolveProviderAccountMode(props.account!.platform, mode)
+  const effectiveMode = resolveProviderAccountMode(editingAccount.value!.platform, mode)
   if (effectiveMode !== mode) {
     editAccountMode.value = effectiveMode
     return
   }
-  if (providerRoutesByModel(props.account!.platform)) {
-    const previousRules = JSON.stringify(defaultProviderProtocolRules(props.account!.platform, previousMode))
+  if (providerRoutesByModel(editingAccount.value!.platform)) {
+    const previousRules = JSON.stringify(defaultProviderProtocolRules(editingAccount.value!.platform, previousMode))
     if (JSON.stringify(editOpenCodeGoProtocolRules.value) === previousRules) {
       editOpenCodeGoProtocolRules.value = cloneOpenCodeGoProtocolRules(
-        defaultProviderProtocolRules(props.account!.platform, mode)
+        defaultProviderProtocolRules(editingAccount.value!.platform, mode)
       )
     }
   }
@@ -4171,12 +4588,14 @@ watch(editAccountMode, (mode, previousMode) => {
     editBaseUrl.value = editAdaptiveBaseUrls.value.chat_completions
     return
   }
-  if (editBaseUrl.value === defaultCNBaseUrl(props.account!.platform, previousMode, editApiProtocol.value)) {
-    editBaseUrl.value = defaultCNBaseUrl(props.account!.platform, mode, editApiProtocol.value)
+  const previousDefault = defaultCNBaseUrl(editingAccount.value!.platform, previousMode, editApiProtocol.value)
+  const nextDefault = defaultCNBaseUrl(editingAccount.value!.platform, mode, editApiProtocol.value)
+  if (!editBaseUrl.value.trim() || editBaseUrl.value.trim() === previousDefault) {
+    editBaseUrl.value = nextDefault
   }
 })
 watch(editOpenCodeAccountMode, (mode, previousMode) => {
-  if (!isCNApiKeyAccount.value || props.account?.platform !== 'opencode_go' || syncingForm.value) return
+  if (!isCNApiKeyAccount.value || editingAccount.value?.platform !== 'opencode_go' || syncingForm.value) return
   if (editApiProtocol.value === 'adaptive') {
     const previousDefaults = defaultCNAdaptiveBaseUrls('opencode_go', previousMode)
     const nextDefaults = defaultCNAdaptiveBaseUrls('opencode_go', mode)
@@ -4217,13 +4636,13 @@ const editVertexClientEmail = ref('')
 const editVertexLocation = ref('us-central1')
 const editVertexApiKey = ref('')
 const isVertexAPIKeyMode = computed(() =>
-  props.account?.platform === 'gemini' &&
-  props.account?.type === 'service_account' &&
-  (props.account?.credentials as Record<string, unknown>)?.auth_mode === 'apikey'
+  editingAccount.value?.platform === 'gemini' &&
+  editingAccount.value?.type === 'service_account' &&
+  (editingAccount.value?.credentials as Record<string, unknown>)?.auth_mode === 'apikey'
 )
 const isBedrockAPIKeyMode = computed(() =>
-  props.account?.type === 'bedrock' &&
-  (props.account?.credentials as Record<string, unknown>)?.auth_mode === 'apikey'
+  editingAccount.value?.type === 'bedrock' &&
+  (editingAccount.value?.credentials as Record<string, unknown>)?.auth_mode === 'apikey'
 )
 const modelMappings = ref<ModelMapping[]>([])
 const openaiModelAliases = ref(false)
@@ -4235,8 +4654,10 @@ const DEFAULT_POOL_MODE_RETRY_COUNT = 3
 const MAX_POOL_MODE_RETRY_COUNT = 10
 const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
 const GROK_SKIP_FORBIDDEN_PAUSE_EXTRA_KEY = 'grok_skip_forbidden_pause'
+const GROK_SKIP_SERVER_ERROR_PAUSE_EXTRA_KEY = 'grok_skip_server_error_pause'
 const GROK_CLIENT_TOOL_CACHE_EXTRA_KEY = 'grok_client_tool_cache_enabled'
 const poolModeEnabled = ref(false)
+const poolErrorGuard = ref(readPoolErrorGuard())
 const explicitCacheUpstreamEnabled = ref(false)
 const explicitCacheUpstreamMaxTTL = ref<string | number>('')
 const poolModeRetryCount = ref(DEFAULT_POOL_MODE_RETRY_COUNT)
@@ -4277,16 +4698,25 @@ const customErrorCodesEnabled = ref(false)
 const selectedErrorCodes = ref<number[]>([])
 const customErrorCodeInput = ref<number | null>(null)
 const headerOverrideEnabled = ref(false)
+const qwenSessionCache = ref(false)
+const qwenStrictAffinity = ref(false)
+const setQwenBaseUrl = (value: string) => {
+  editBaseUrl.value = value
+  editAdaptiveBaseUrls.value.chat_completions = value
+}
 const headerOverrideRows = ref<HeaderOverrideRow[]>([])
 
+// 身份上报变量仅 api_key 账号可用：OAuth 订阅上游不能收到网关用户身份
+const headerOverrideAllowVariables = computed(() => props.account?.type === 'apikey')
 const headerOverrideCapable = computed(
-  () => !!props.account && isHeaderOverrideCapable(props.account.platform, props.account.type)
+  () => !!editingAccount.value && isHeaderOverrideCapable(editingAccount.value.platform, editingAccount.value.type)
 )
 
 // Grok OAuth 自定义上游地址（仅转发端点；OAuth 授权/令牌刷新不受影响）
 const grokOAuthCustomBaseUrlEnabled = ref(false)
 const grokOAuthBaseUrl = ref('')
 const grokSkipForbiddenPause = ref(false)
+const grokSkipServerErrorPause = ref(false)
 const grokDiagnostics = ref<GrokModelDiagnostics | null>(null)
 const diagnosticsLoading = ref(false)
 const diagnosticsRefreshFailed = ref(false)
@@ -4316,19 +4746,19 @@ function sameGrokMapping(left: Record<string, string>, right: Record<string, str
 }
 
 const grokDiagnosticsDirty = computed(() => {
-  if (props.account?.platform !== 'grok') return false
-  const credentials = (props.account.credentials as Record<string, unknown> | undefined) || {}
+  if (editingAccount.value?.platform !== 'grok') return false
+  const credentials = (editingAccount.value.credentials as Record<string, unknown> | undefined) || {}
   if (!sameGrokMapping(normalizedGrokMapping(credentials.model_mapping), normalizedGrokMapping(buildModelRestrictionMapping()))) {
     return true
   }
 
   const savedBase = typeof credentials.base_url === 'string' ? credentials.base_url.trim() : ''
-  if (props.account.type === 'oauth') {
+  if (editingAccount.value.type === 'oauth') {
     const savedCustom = isCustomGrokBaseUrl(savedBase)
     if (grokOAuthCustomBaseUrlEnabled.value !== savedCustom) return true
     return grokOAuthCustomBaseUrlEnabled.value && grokOAuthBaseUrl.value.trim() !== savedBase
   }
-  if (props.account.type === 'apikey') {
+  if (editingAccount.value.type === 'apikey') {
     const savedEffective = savedBase || GROK_API_KEY_DEFAULT_BASE_URL
     const current = editBaseUrl.value.trim() || GROK_API_KEY_DEFAULT_BASE_URL
     return current !== savedEffective
@@ -4346,14 +4776,14 @@ const resetGrokDiagnostics = () => {
 }
 
 const refreshGrokDiagnostics = async () => {
-  const id = props.account?.id
-  if (!props.show || props.account?.platform !== 'grok' || !id) return
+  const id = editingAccount.value?.id
+  if (platformChanged.value || !props.show || editingAccount.value?.platform !== 'grok' || !id) return
   const generation = ++diagnosticsGeneration
   diagnosticsLoading.value = true
   diagnosticsRefreshFailed.value = false
   try {
     const fresh = await adminAPI.accounts.getById(id)
-    if (generation !== diagnosticsGeneration || !props.show || props.account?.id !== id) return
+    if (generation !== diagnosticsGeneration || !props.show || editingAccount.value?.id !== id) return
     grokDiagnostics.value = fresh.grok_model_diagnostics ?? null
   } catch {
     if (generation === diagnosticsGeneration) diagnosticsRefreshFailed.value = true
@@ -4363,13 +4793,13 @@ const refreshGrokDiagnostics = async () => {
 }
 
 const syncGrokDiagnostics = async () => {
-  const id = props.account?.id
-  if (!props.show || props.account?.platform !== 'grok' || !id || grokDiagnosticsSyncing.value) return
+  const id = editingAccount.value?.id
+  if (platformChanged.value || !props.show || editingAccount.value?.platform !== 'grok' || !id || grokDiagnosticsSyncing.value) return
   const syncVersion = grokDiagnosticsSyncVersion
   grokDiagnosticsSyncing.value = true
   try {
     const result = await adminAPI.accounts.syncUpstreamModels(id)
-    if (syncVersion !== grokDiagnosticsSyncVersion || !props.show || props.account?.id !== id) return
+    if (syncVersion !== grokDiagnosticsSyncVersion || !props.show || editingAccount.value?.id !== id) return
     const warnings = result.warnings ?? []
     if (result.discovery_source === 'configured_fallback') {
       appStore.showWarning(t('admin.accounts.grokModelDiagnostics.configuredFallback'))
@@ -4382,11 +4812,11 @@ const syncGrokDiagnostics = async () => {
       appStore.showWarning(t('admin.accounts.syncUpstreamModelsMetadataPartial'))
     }
   } catch (error) {
-    if (syncVersion !== grokDiagnosticsSyncVersion || !props.show || props.account?.id !== id) return
+    if (syncVersion !== grokDiagnosticsSyncVersion || !props.show || editingAccount.value?.id !== id) return
     const message = extractApiErrorMessage(error, t('admin.accounts.syncUpstreamModelsFailed'))
     appStore.showError(t('admin.accounts.syncUpstreamModelsError', { message }))
   } finally {
-    if (syncVersion === grokDiagnosticsSyncVersion && props.show && props.account?.id === id) {
+    if (syncVersion === grokDiagnosticsSyncVersion && props.show && editingAccount.value?.id === id) {
       grokDiagnosticsSyncing.value = false
       await refreshGrokDiagnostics()
     }
@@ -4395,12 +4825,12 @@ const syncGrokDiagnostics = async () => {
 
 const grokApiKeyWhitelistRef = ref<InstanceType<typeof ModelWhitelistSelector> | null>(null)
 const grokOAuthWhitelistRef = ref<InstanceType<typeof ModelWhitelistSelector> | null>(null)
-const activeGrokWhitelist = computed(() => props.account?.type === 'oauth'
+const activeGrokWhitelist = computed(() => editingAccount.value?.type === 'oauth'
   ? grokOAuthWhitelistRef.value : grokApiKeyWhitelistRef.value)
 const isGrokCatalogSyncing = computed(() => grokDiagnosticsSyncing.value
   || Boolean(activeGrokWhitelist.value?.isSyncingUpstream))
 const requestGrokCatalogSync = async () => {
-  if (!props.show || props.account?.platform !== 'grok' || !props.account.id
+  if (platformChanged.value || !props.show || editingAccount.value?.platform !== 'grok' || !editingAccount.value.id
       || diagnosticsLoading.value || isGrokCatalogSyncing.value) return
   const mode = modelRestrictionMode.value
   const selector = activeGrokWhitelist.value
@@ -4413,11 +4843,11 @@ const requestGrokCatalogSync = async () => {
 }
 
 watch(
-  [() => props.show, () => props.account?.id, () => props.account?.platform],
+  [() => props.show, () => editingAccount.value?.id, () => editingAccount.value?.platform],
   ([show, id, platform], previous) => {
     const wasShow = previous?.[0]
     const previousId = previous?.[1]
-    if (!show || platform !== 'grok' || !id) {
+    if (platformChanged.value || !show || platform !== 'grok' || !id) {
       resetGrokDiagnostics()
       return
     }
@@ -4437,7 +4867,7 @@ onBeforeUnmount(() => {
 // explicit false in the account extra as the opt-out signal.
 const grokClientToolCacheEnabled = ref(true)
 const isGrokOAuthAccount = computed(
-  () => props.account?.platform === 'grok' && props.account?.type === 'oauth'
+  () => editingAccount.value?.platform === 'grok' && editingAccount.value?.type === 'oauth'
 )
 const grokMediaEligibilityMode = ref<GrokMediaEligibilityMode>('auto')
 const grokMediaEligibilityInitialMode = ref<GrokMediaEligibilityMode>('auto')
@@ -4484,11 +4914,19 @@ const autoPause7dThreshold = ref<number | null>(null)
 const autoPause5hDisabled = ref(false)
 const autoPause7dDisabled = ref(false)
 const autoResetCreditEnabled = ref(false)
+const autoResetCredit5hSelected = ref(true)
+const autoResetCredit7dSelected = ref(true)
 const autoResetCredit5hThreshold = ref(100)
 const autoResetCredit7dThreshold = ref(100)
+const isValidAutoResetThreshold = (value: number) => Number.isFinite(value) && (value === 0 || (value >= 0.1 && value <= 100))
+const upstreamGroupSyncEnabled = ref(false)
+function setUpstreamGroupSync(enabled: boolean) {
+  upstreamGroupSyncEnabled.value = enabled
+  if (enabled) upstreamBillingAutoProbeEnabled.value = true
+}
 const upstreamBillingAutoProbeEnabled = ref(false)
 const upstreamBillingRateSyncEnabled = ref(false)
-const isNewAPIUpstream = computed(() => props.account?.extra?.upstream_billing_provider === 'new_api')
+const isNewAPIUpstream = computed(() => editingAccount.value?.extra?.upstream_billing_provider === 'new_api')
 const mixedScheduling = ref(false) // For antigravity accounts: enable mixed scheduling
 // 上游ID：直接上游声明请求标识的响应头名，留空不记录。
 const upstreamRequestIdHeader = ref('')
@@ -4507,8 +4945,8 @@ const tempUnschedEnabled = ref(false)
 const accountSchedulingThresholdOverrideEnabled = ref(false)
 const accountSchedulingThresholdOverrideValue = ref(100)
 const ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'account_scheduling_threshold'
-const supportsAccountSchedulingThresholdOverride = computed(() =>
-  supportsAccountSchedulingThresholdOverridePlatform(props.account?.platform)
+const supportsAccountSchedulingThresholdOverride = computed(
+  () => supportsAccountSchedulingThresholdOverridePlatform(editingAccount.value?.platform) && !isOllamaCreditsAccount.value
 )
 const tempUnschedRules = ref<TempUnschedRuleForm[]>([])
 const getModelMappingKey = createStableObjectKeyResolver<ModelMapping>('edit-model-mapping')
@@ -4557,24 +4995,29 @@ const excelBPSAllModels = ref(false)
 const excelBPSModels = ref<string[]>([...DEFAULT_EXCEL_BPS_MODELS])
 const excelBPSMihomo = ref(false)
 const excelBPSProxySource = ref<'mihomo' | 'ip_pool'>('mihomo')
+const openaiProxyMode = ref<'single' | 'request'>('single')
+const openaiProxyIds = ref<number[]>([])
 const excelBPSCacheCreationAsInput = ref(false)
 const excelBPSAutoDisableOn403 = ref(false)
 const excelBPSAutoRecoverOn403 = ref(false)
 const excelBPSRecoveryIntervalMinutes = ref<number | string>(DEFAULT_BPS_RECOVERY_INTERVAL_MINUTES)
-const excelBPS403RecoveryPending = computed(() => props.account?.extra?.openai_excel_bps !== true && typeof props.account?.extra?.openai_excel_bps_403_disabled_at === 'string')
+const excelBPS403RecoveryPending = computed(() => editingAccount.value?.extra?.openai_excel_bps !== true && typeof editingAccount.value?.extra?.openai_excel_bps_403_disabled_at === 'string')
 const excelBPSOmitUnsupportedTools = ref(false)
 const excelBPSIgnoreEncryptedContent = ref(false)
+const excelBPSWebSearch = ref(false)
+const excelBPSWebSearchAuto = ref(false)
 const excelBPSAutoMoveOn403 = ref(false)
 const excelBPS403TargetGroupID = ref<number | string>('')
 const bpsDefaults = useExcelBPSDefaults({
   enabled: excelBPSEnabled,
   mode: excelBPSMode,
   available: () => !authStore.isObserver,
-  context: () => JSON.stringify([props.show, props.account?.id, authStore.user?.id, authStore.isObserver]),
+  context: () => JSON.stringify([props.show, editingAccount.value?.id, authStore.user?.id, authStore.isObserver]),
   fields: {
     all_models: excelBPSAllModels, models: excelBPSModels,
     omit_unsupported_tools: excelBPSOmitUnsupportedTools,
     ignore_encrypted_content: excelBPSIgnoreEncryptedContent,
+    web_search: excelBPSWebSearch, web_search_auto: excelBPSWebSearchAuto,
     auto_disable_on_403: excelBPSAutoDisableOn403, auto_recover_on_403: excelBPSAutoRecoverOn403,
     recovery_interval_minutes: excelBPSRecoveryIntervalMinutes,
     auto_move_on_403: excelBPSAutoMoveOn403, target_group_id: excelBPS403TargetGroupID,
@@ -4595,10 +5038,18 @@ const openAIRequestTimezone = ref('Asia/Singapore')
 const extraImageModels = ref('')
 const extraImageModelPrefixes = ref('')
 const openaiPassthroughEnabled = ref(false)
+const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
 const openAIResponseTierBillingEnabled = ref(false)
+const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
+watch(editBaseUrl, () => {
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
+}, { flush: 'sync' })
+const ignoreDefaultTierDowngrade = computed<boolean>(() =>
+  isCustomOpenAIBaseUrl(editBaseUrl.value) && openAIIgnoreDefaultServiceTierDowngradeEnabled.value
+)
 // OpenAI 订阅档位（Plus / Pro 20x / Pro 5x / Business Standard / Business Premium / Free）手动覆盖值,
 // 存于 credentials.plan_type;'' 表示清空/自动识别
 const editPlanType = ref<string>('')
@@ -4612,6 +5063,7 @@ const openaiOAuthWSSSEAcceleration = ref(false)
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
@@ -4619,6 +5071,7 @@ const codexImageToolMode = ref<CodexImageToolMode>('inherit')
 type AnthropicAPIKeyAuthScheme = 'x_api_key' | 'authorization_bearer'
 const anthropicPassthroughEnabled = ref(false)
 const anthropicStripClaudeCodeIdentityEnabled = ref(false)
+const cacheTtlBillingFromRequestEnabled = ref(false)
 const anthropicMimicClaudeCodeEnabled = ref(false)
 const anthropicMimicClaudeCodeDeductTokens = ref(false)
 // 「模拟 Claude Code」与「抹除 Claude Code 身份」互斥：打开一个就关掉另一个
@@ -4676,13 +5129,13 @@ const openAIWSModeOptions = computed(() => [
 ])
 const openaiResponsesWebSocketV2Mode = computed({
   get: () => {
-    if (props.account?.type === 'apikey') {
+    if (editingAccount.value?.type === 'apikey') {
       return openaiAPIKeyResponsesWebSocketV2Mode.value
     }
     return openaiOAuthResponsesWebSocketV2Mode.value
   },
   set: (mode: OpenAIWSMode) => {
-    if (props.account?.type === 'apikey') {
+    if (editingAccount.value?.type === 'apikey') {
       openaiAPIKeyResponsesWebSocketV2Mode.value = mode
       return
     }
@@ -4773,7 +5226,7 @@ const openAITextEndpointCapabilityLabel = computed(() => {
   if (openAIResponsesMode.value === 'force_chat_completions') {
     return t('admin.accounts.openai.capabilityChatCompletions')
   }
-  const extra = props.account?.extra as Record<string, unknown> | undefined
+  const extra = editingAccount.value?.extra as Record<string, unknown> | undefined
   if (extra?.openai_responses_supported === true) {
     return t('admin.accounts.openai.capabilityResponsesAuto')
   }
@@ -4785,14 +5238,15 @@ const openAITextEndpointCapabilityLabel = computed(() => {
 const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapability; label: string }[]>(() => [
   { value: 'chat_completions', label: openAITextEndpointCapabilityLabel.value },
   { value: 'embeddings', label: t('admin.accounts.openai.capabilityEmbeddings') },
-  { value: 'seedance', label: 'Seedance (Ark)' }
+  { value: 'seedance', label: 'Seedance (Ark)' },
+  { value: 'videos', label: 'OpenAI Videos' }
 ])
 const openAITextGenerationCapabilityEnabled = computed(() =>
   openAIEndpointCapabilities.value.includes('chat_completions')
 )
 
 const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance']
+  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance', 'videos']
   const selected = allowed.filter((value) => values.includes(value))
   return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
 }
@@ -4802,7 +5256,7 @@ const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): 
   if (Array.isArray(raw)) {
     return normalizeOpenAIEndpointCapabilities(
       raw.filter((value): value is OpenAIEndpointCapability =>
-        value === 'chat_completions' || value === 'embeddings' || value === 'seedance'
+        value === 'chat_completions' || value === 'embeddings' || value === 'seedance' || value === 'videos'
       )
     )
   }
@@ -4840,7 +5294,7 @@ const toggleOpenAIEndpointCapability = (capability: OpenAIEndpointCapability, ev
 
 const applyOpenAIEndpointCapabilities = (credentials: Record<string, unknown>) => {
   const capabilities = normalizeOpenAIEndpointCapabilities(openAIEndpointCapabilities.value)
-  if (capabilities.length === 2 && !capabilities.includes('seedance')) {
+  if (capabilities.length === 2 && capabilities.includes('chat_completions') && capabilities.includes('embeddings')) {
     delete credentials.openai_capabilities
     return
   }
@@ -4853,7 +5307,7 @@ const normalizeOpenAIResponsesMode = (mode: unknown): OpenAIResponsesMode => {
   return 'auto'
 }
 const isOpenAIModelRestrictionDisabled = computed(() =>
-  props.account?.platform === 'openai' && (openaiPassthroughEnabled.value || copilotSDKEnabled.value)
+  editingAccount.value?.platform === 'openai' && ((openaiPassthroughEnabled.value && !openaiPassthroughModelFilterEnabled.value) || copilotSDKEnabled.value)
 )
 const openAIResponsesStatusKey = computed(() => {
   if (openAIResponsesMode.value === 'force_responses') {
@@ -4862,7 +5316,7 @@ const openAIResponsesStatusKey = computed(() => {
   if (openAIResponsesMode.value === 'force_chat_completions') {
     return 'admin.accounts.openai.responsesStatusForcedChatCompletions'
   }
-  const extra = props.account?.extra as Record<string, unknown> | undefined
+  const extra = editingAccount.value?.extra as Record<string, unknown> | undefined
   if (extra?.openai_responses_supported === true) {
     return 'admin.accounts.openai.responsesStatusAutoSupported'
   }
@@ -4872,8 +5326,8 @@ const openAIResponsesStatusKey = computed(() => {
   return 'admin.accounts.openai.responsesStatusAutoUnknown'
 })
 const openAICompactStatusKey = computed(() => {
-  const extra = props.account?.extra as Record<string, unknown> | undefined
-  if (!props.account || props.account.platform !== 'openai') return ''
+  const extra = editingAccount.value?.extra as Record<string, unknown> | undefined
+  if (!editingAccount.value || editingAccount.value.platform !== 'openai') return ''
   const mode = typeof extra?.openai_compact_mode === 'string' ? extra.openai_compact_mode : 'auto'
   if (mode === 'force_on') return 'admin.accounts.openai.compactSupported'
   if (mode === 'force_off') return 'admin.accounts.openai.compactUnsupported'
@@ -4886,7 +5340,7 @@ const openAICompactStatusKey = computed(() => {
 })
 
 // Computed: current preset mappings based on platform
-const presetMappings = computed(() => getPresetMappingsByPlatform(props.account?.platform || 'anthropic'))
+const presetMappings = computed(() => getPresetMappingsByPlatform(editingAccount.value?.platform || 'anthropic'))
 const tempUnschedScopeOptions = computed<Array<{ value: TempUnschedulableScope; label: string; description: string }>>(() => [
   {
     value: 'model',
@@ -4899,6 +5353,18 @@ const tempUnschedScopeOptions = computed<Array<{ value: TempUnschedulableScope; 
     description: t('admin.accounts.tempUnschedulable.scopeAccountDesc')
   }
 ])
+const tempUnschedStreamTimingOptions = computed<Array<{ value: TempUnschedulableStreamTiming; label: string; description: string }>>(() => [
+  {
+    value: 'before_stream',
+    label: t('admin.accounts.tempUnschedulable.streamTimingBefore'),
+    description: t('admin.accounts.tempUnschedulable.streamTimingBeforeDesc')
+  },
+  {
+    value: 'after_stream',
+    label: t('admin.accounts.tempUnschedulable.streamTimingAfter'),
+    description: t('admin.accounts.tempUnschedulable.streamTimingAfterDesc')
+  }
+])
 
 const tempUnschedPresets = computed(() => [
   {
@@ -4908,7 +5374,10 @@ const tempUnschedPresets = computed(() => [
       keywords: 'overloaded, too many',
       duration_minutes: 60,
       description: t('admin.accounts.tempUnschedulable.presets.overloadDesc'),
-      scope: 'model' as const
+      scope: 'model' as const,
+      stream_timing: 'after_stream' as const,
+      trigger_count: 1,
+      trigger_window_minutes: 5
     }
   },
   {
@@ -4918,7 +5387,10 @@ const tempUnschedPresets = computed(() => [
       keywords: 'rate limit, too many requests',
       duration_minutes: 10,
       description: t('admin.accounts.tempUnschedulable.presets.rateLimitDesc'),
-      scope: 'model' as const
+      scope: 'model' as const,
+      stream_timing: 'after_stream' as const,
+      trigger_count: 1,
+      trigger_window_minutes: 5
     }
   },
   {
@@ -4928,10 +5400,28 @@ const tempUnschedPresets = computed(() => [
       keywords: 'unavailable, maintenance',
       duration_minutes: 30,
       description: t('admin.accounts.tempUnschedulable.presets.unavailableDesc'),
-      scope: 'model' as const
+      scope: 'model' as const,
+      stream_timing: 'after_stream' as const,
+      trigger_count: 1,
+      trigger_window_minutes: 5
     }
   }
 ])
+
+// Computed: default base URL based on platform
+const defaultBaseUrl = computed(() => {
+  if (editingAccount.value?.platform === 'openai') return 'https://api.openai.com'
+  if (editingAccount.value?.platform === 'gemini') return 'https://generativelanguage.googleapis.com'
+  if (editingAccount.value?.platform === 'grok') return 'https://api.x.ai/v1'
+  if (editingAccount.value?.platform === 'typesafe') return 'https://api.typesafe.ai'
+  // CN 供应商：按当前模式/协议回落到官方预设（清空输入框提交时使用），
+  // 不能落到 anthropic 默认值（会被当 CC base 拼出错误端点）。
+  if (editingAccount.value && isMultiProtocolApiKeyPlatform(editingAccount.value.platform)) {
+    return defaultCNBaseUrl(editingAccount.value.platform, currentOpenCodeOrCNMode(), editApiProtocol.value)
+  }
+  return 'https://api.anthropic.com'
+})
+
 
 const mixedChannelWarningMessageText = computed(() => {
   if (mixedChannelWarningDetails.value) {
@@ -4940,8 +5430,17 @@ const mixedChannelWarningMessageText = computed(() => {
   return mixedChannelWarningRawMessage.value
 })
 
+const probePenaltyEnabled = ref(false)
+const probePenaltyMinimum = ref(0.001)
+const purchaseTiers = ['1K', '2K', '4K'] as const
+function readImagePrices(extra: Record<string, unknown> | undefined | null) {
+  const prices = extra?.image_purchase_prices as Record<string, number> | undefined
+  return Object.fromEntries(purchaseTiers.map(tier => [tier, prices?.[tier] ?? '']))
+}
+const imagePurchasePrices = ref(readImagePrices(undefined))
 const costMultiplier = ref(DEFAULT_ACCOUNT_COST_MULTIPLIER)
 const costMultiplierAutoSync = ref(true)
+const modelWhitelistAutoSync = ref(true)
 
 const form = reactive({
   name: '',
@@ -4964,10 +5463,30 @@ const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
   }
 }
 
+const billingBaseUrl = computed(() => (
+  isCNApiKeyAccount.value && editApiProtocol.value === 'adaptive'
+    ? editAdaptiveBaseUrls.value.chat_completions
+    : editBaseUrl.value
+).trim())
+const savedBillingBaseUrl = ref('')
+const upstreamGroupSource = computed(() => {
+  const account = editingAccount.value
+  if (!account) return null
+  const apiKey = editApiKey.value.trim()
+  if (apiKey && billingBaseUrl.value) {
+    return { platform: account.platform, base_url: billingBaseUrl.value, api_key: apiKey, proxy_id: form.proxy_id }
+  }
+  if (!platformChanged.value && billingBaseUrl.value === savedBillingBaseUrl.value && form.proxy_id === account.proxy_id && !apiKey) {
+    return { account_id: account.id }
+  }
+  return null
+})
+
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
   upstreamBillingAutoProbeEnabled.value = enabled
   if (!enabled) {
     upstreamBillingRateSyncEnabled.value = false
+    upstreamGroupSyncEnabled.value = false
   }
 }
 
@@ -5017,11 +5536,17 @@ const loadModelRestrictionFromMapping = (rawMapping?: Record<string, unknown>) =
 const buildModelRestrictionMapping = () =>
   buildModelMappingObject('combined', allowedModels.value, modelMappings.value)
 
+const gatewaySyncCredentials = computed(() => editingAccount.value?.type === 'gateway' ? {
+  platform: 'gateway', type: 'gateway', upstream_kind: gatewayKind.value,
+  account_id: editingAccount.value.id, base_url: editBaseUrl.value.trim(), api_key: editApiKey.value.trim(),
+  proxy_id: authStore.isObserver ? undefined : form.proxy_id ?? undefined
+} : undefined)
+
 const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>) => {
-  if (props.account?.type === 'oauth' && !isSparkShadow.value) {
+  if (editingAccount.value?.type === 'oauth' && !isSparkShadow.value) {
     credentials.model_mapping_mode = openaiModelAliases.value ? 'aliases' : 'whitelist'
   }
-  const shouldApplyModelMapping = !(openaiPassthroughEnabled.value || copilotSDKEnabled.value)
+  const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
   if (shouldApplyModelMapping) {
     const modelMapping = buildModelRestrictionMapping()
@@ -5064,8 +5589,13 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   form.concurrency = newAccount.concurrency
   form.load_factor = newAccount.load_factor ?? null
   form.priority = newAccount.priority
+  const penalty = newAccount.extra?.probe_penalty as { enabled?: boolean; minimum_charge?: number } | undefined
+  probePenaltyEnabled.value = penalty?.enabled === true
+  probePenaltyMinimum.value = penalty?.minimum_charge ?? 0.001
+  imagePurchasePrices.value = readImagePrices(newAccount.extra)
   costMultiplier.value = readAccountCostMultiplier(newAccount.extra)
-  costMultiplierAutoSync.value = newAccount.extra?.upstream_billing_provider !== 'new_api' && newAccount.extra?.cost_multiplier_auto_sync !== false
+  modelWhitelistAutoSync.value = newAccount.extra?.model_whitelist_auto_sync == null || newAccount.extra.model_whitelist_auto_sync.enabled === true
+  costMultiplierAutoSync.value = newAccount.extra?.cost_multiplier_auto_sync !== false
   form.rate_multiplier = newAccount.rate_multiplier ?? 1
   form.group_rate_multiplier = newAccount.group_rate_multiplier ?? 1
   form.status = (newAccount.status === 'active' || newAccount.status === 'inactive' || newAccount.status === 'error')
@@ -5077,6 +5607,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 
   // Load intercept warmup requests setting (applies to all account types)
   const credentials = newAccount.credentials as Record<string, unknown> | undefined
+  poolErrorGuard.value = readPoolErrorGuard(credentials)
   interceptWarmupRequests.value = credentials?.intercept_warmup_requests === true
   autoPauseOnExpired.value = newAccount.auto_pause_on_expired === true
   editVertexProjectId.value = ''
@@ -5094,6 +5625,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedScheduling.value = false
   allowOverages.value = false
 	const extra = newAccount.extra as Record<string, unknown> | undefined
+	domesticRouteAutoSchedule.value = extra?.domestic_route_auto_schedule === true
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
@@ -5103,11 +5635,15 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 	autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
 	autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
 	autoResetCreditEnabled.value = extra?.auto_reset_credit_enabled === true
+	autoResetCredit5hSelected.value = extra?.auto_reset_credit_5h_disabled !== true
+	autoResetCredit7dSelected.value = extra?.auto_reset_credit_7d_disabled !== true
 	autoResetCredit5hThreshold.value =
 		typeof extra?.auto_reset_credit_5h_threshold === 'number' ? extra.auto_reset_credit_5h_threshold * 100 : 100
 	autoResetCredit7dThreshold.value =
 		typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
 	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
+  upstreamGroupSyncEnabled.value =
+    upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
   upstreamBillingRateSyncEnabled.value =
     extra?.upstream_billing_provider !== 'new_api' && upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_rate_sync_enabled === true
 
@@ -5119,12 +5655,16 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   excelBPSModels.value = [...DEFAULT_EXCEL_BPS_MODELS]
   excelBPSMihomo.value = false
   excelBPSProxySource.value = 'mihomo'
+  openaiProxyMode.value = 'single'
+  openaiProxyIds.value = []
   excelBPSCacheCreationAsInput.value = false
   excelBPSAutoDisableOn403.value = false
   excelBPSAutoRecoverOn403.value = false
   excelBPSRecoveryIntervalMinutes.value = DEFAULT_BPS_RECOVERY_INTERVAL_MINUTES
   excelBPSOmitUnsupportedTools.value = false
   excelBPSIgnoreEncryptedContent.value = false
+  excelBPSWebSearch.value = false
+  excelBPSWebSearchAuto.value = false
   excelBPSAutoMoveOn403.value = false
   excelBPS403TargetGroupID.value = ''
   prismBrowserEnabled.value = false
@@ -5134,9 +5674,11 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   extraImageModels.value = ''
   extraImageModelPrefixes.value = ''
   openaiPassthroughEnabled.value = false
+  openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
   openAIResponseTierBillingEnabled.value = false
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   editPlanType.value = ''
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
@@ -5147,10 +5689,12 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
   codexImageToolMode.value = 'inherit'
   anthropicPassthroughEnabled.value = false
   anthropicStripClaudeCodeIdentityEnabled.value = false
+  cacheTtlBillingFromRequestEnabled.value = false
   anthropicMimicClaudeCodeEnabled.value = false
   anthropicMimicClaudeCodeDeductTokens.value = false
   anthropicAPIKeyAuthScheme.value = 'x_api_key'
@@ -5173,12 +5717,20 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     }
     excelBPSMihomo.value = newAccount.type === 'oauth' && extra?.openai_excel_bps_mihomo === true
     excelBPSProxySource.value = extra?.openai_excel_bps_proxy_source === 'ip_pool' ? 'ip_pool' : 'mihomo'
+    const hasUnifiedProxyMode = Object.prototype.hasOwnProperty.call(extra ?? {}, 'openai_proxy_mode')
+    openaiProxyMode.value = (hasUnifiedProxyMode ? extra?.openai_proxy_mode : extra?.openai_excel_bps_proxy_mode) === 'request' ? 'request' : 'single'
+    const configuredProxyIds = hasUnifiedProxyMode ? extra?.openai_proxy_ids : extra?.openai_excel_bps_proxy_ids
+    openaiProxyIds.value = Array.isArray(configuredProxyIds)
+      ? [...new Set(configuredProxyIds.filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0))]
+      : []
     excelBPSCacheCreationAsInput.value = excelBPSEnabled.value && extra?.openai_excel_bps_cache_creation_as_input === true
     excelBPSAutoDisableOn403.value = newAccount.type === 'oauth' && extra?.openai_excel_bps_auto_disable_on_403 === true
     excelBPSAutoRecoverOn403.value = newAccount.type === 'oauth' && extra?.openai_excel_bps_auto_recover_on_403 === true
     excelBPSRecoveryIntervalMinutes.value = bpsRecoveryIntervalOrDefault(extra?.openai_excel_bps_403_recovery_interval_minutes)
     excelBPSOmitUnsupportedTools.value = excelBPSEnabled.value && extra?.openai_excel_bps_omit_unsupported_tools === true
     excelBPSIgnoreEncryptedContent.value = excelBPSEnabled.value && extra?.openai_excel_bps_ignore_encrypted_content === true
+    excelBPSWebSearch.value = excelBPSEnabled.value && extra?.openai_excel_bps_web_search === true
+    excelBPSWebSearchAuto.value = excelBPSWebSearch.value && extra?.openai_excel_bps_web_search_auto === true
     excelBPSAutoMoveOn403.value = newAccount.type === 'oauth' && extra?.openai_excel_bps_auto_move_on_403 === true
     const targetGroupID = extra?.openai_excel_bps_403_target_group_id
     excelBPS403TargetGroupID.value = typeof targetGroupID === 'number' && Number.isSafeInteger(targetGroupID) && targetGroupID >= 0 ? targetGroupID : ''
@@ -5187,6 +5739,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     extraImageModels.value = readExtraImageModels(extra?.extra_image_models)
     extraImageModelPrefixes.value = readExtraImageModels(extra?.extra_image_model_prefixes)
     openaiPassthroughEnabled.value = extra?.openai_passthrough === true || extra?.openai_oauth_passthrough === true
+    openaiPassthroughModelFilterEnabled.value = extra?.openai_passthrough_model_filter === true
     openaiFlattenNamespacesEnabled.value =
       newAccount.type === 'oauth' && extra?.openai_responses_flatten_namespaces === true
     const longContextBillingValue = extra?.openai_long_context_billing_enabled
@@ -5234,6 +5787,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       codexCLIOnlyEnabled.value = extra?.codex_cli_only === true
       codexCLIOnlyAppServerEnabled.value =
         extra?.codex_cli_only_allow_app_server === true
+      codexRequestCompressionEnabled.value = extra?.codex_request_compression === true
     }
     if (newAccount.type === 'oauth') {
       const fpMode = extra?.codex_fingerprint_mode as string | undefined
@@ -5243,6 +5797,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         : 'off')
     }
     const credentials = newAccount.credentials as Record<string, unknown> | undefined
+  poolErrorGuard.value = readPoolErrorGuard(credentials)
     const compactMappings = credentials?.compact_model_mapping as Record<string, string> | undefined
     if (compactMappings && typeof compactMappings === 'object') {
       openAICompactModelMappings.value = Object.entries(compactMappings).map(([from, to]) => ({ from, to }))
@@ -5251,6 +5806,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   if (newAccount.platform === 'anthropic' && newAccount.type === 'apikey') {
     anthropicPassthroughEnabled.value = extra?.anthropic_passthrough === true
     anthropicStripClaudeCodeIdentityEnabled.value = extra?.anthropic_strip_claude_code_identity === true
+    cacheTtlBillingFromRequestEnabled.value = extra?.cache_ttl_billing_from_request === true
     anthropicMimicClaudeCodeEnabled.value =
       extra?.anthropic_mimic_claude_code === true && !anthropicStripClaudeCodeIdentityEnabled.value
     anthropicMimicClaudeCodeDeductTokens.value =
@@ -5304,6 +5860,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   // Load antigravity model mapping (Antigravity 只支持映射模式)
   if (newAccount.platform === 'antigravity') {
     const credentials = newAccount.credentials as Record<string, unknown> | undefined
+  poolErrorGuard.value = readPoolErrorGuard(credentials)
 
     // Antigravity 始终使用映射模式
     antigravityModelRestrictionMode.value = 'mapping'
@@ -5340,6 +5897,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   loadAccountSchedulingThresholdOverride(newAccount.platform, credentials)
 
   // Load header override state for eligible account platforms/types
+  qwenSessionCache.value = credentials?.qwen_session_cache_enabled === true
+  qwenStrictAffinity.value = credentials?.qwen_strict_session_affinity === true
   headerOverrideEnabled.value = false
   headerOverrideRows.value = []
   if (newAccount.credentials && isHeaderOverrideCapable(newAccount.platform, newAccount.type)) {
@@ -5355,6 +5914,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   grokOAuthBaseUrl.value = ''
   grokSkipForbiddenPause.value =
     newAccount.platform === 'grok' && newAccount.extra?.[GROK_SKIP_FORBIDDEN_PAUSE_EXTRA_KEY] === true
+  grokSkipServerErrorPause.value =
+    newAccount.platform === 'grok' && newAccount.extra?.[GROK_SKIP_SERVER_ERROR_PAUSE_EXTRA_KEY] === true
   const grokClientToolCacheSetting =
     newAccount.platform === 'grok' && newAccount.type === 'oauth'
       ? newAccount.extra?.[GROK_CLIENT_TOOL_CACHE_EXTRA_KEY]
@@ -5383,6 +5944,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   // Initialize API Key fields for apikey type
   if (newAccount.type === 'apikey' && newAccount.credentials) {
     const credentials = newAccount.credentials as Record<string, unknown>
+    const geminiProtocolConfig = readGeminiUpstreamProtocol(credentials)
+    geminiUpstreamProtocol.value = geminiProtocolConfig.protocol
+    geminiUpstreamURLs.value = geminiProtocolConfig.urls
     // 国产供应商：读取 account_mode 与 api_protocol 作为可编辑初始值
     // （编辑弹窗允许修正两者，用于修复早期存错默认值的账号）。
     if (isMultiProtocolApiKeyPlatform(newAccount.platform)) {
@@ -5393,6 +5957,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       } else {
         editAccountMode.value = resolveProviderAccountMode(newAccount.platform, credentials.account_mode)
       }
+      if (newAccount.platform === 'ollama_cloud') {
+        const storedCredit = Number(credentials.monthly_credit_usd)
+        editOllamaMonthlyCreditUsd.value = Number.isFinite(storedCredit) && storedCredit > 0 ? String(storedCredit) : '60'
+      }
       const storedProtocol = credentials.api_protocol
       editApiProtocol.value =
         storedProtocol === 'adaptive' ||
@@ -5400,7 +5968,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         storedProtocol === 'anthropic' ||
         storedProtocol === 'responses'
           ? storedProtocol
-          : 'chat_completions'
+          : defaultProviderApiProtocol(newAccount.platform)
       if (!cnSupportsNativeResponses(newAccount.platform, currentOpenCodeOrCNMode()) && editApiProtocol.value === 'responses') {
         editApiProtocol.value = 'chat_completions'
       }
@@ -5420,6 +5988,20 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
+    if (
+      newAccount.platform === 'ollama_cloud' &&
+      allowedModels.value.length === 0 &&
+      modelMappings.value.length === 0 &&
+      Array.isArray((newAccount.extra as Record<string, unknown> | undefined)?.allowed_models)
+    ) {
+      const extraAllowed = ((newAccount.extra as Record<string, unknown>).allowed_models as unknown[])
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .map((item) => item.trim())
+      if (extraAllowed.length > 0) {
+        allowedModels.value = Array.from(new Set(extraAllowed))
+        modelRestrictionMode.value = 'whitelist'
+      }
+    }
 
     // Load pool mode
     poolModeEnabled.value = credentials.pool_mode === true
@@ -5471,6 +6053,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 
     // Load model mappings for bedrock
     loadModelRestrictionFromMapping(bedrockCreds.model_mapping as Record<string, unknown> | undefined)
+  } else if (newAccount.type === 'gateway') {
+    gatewayKind.value = newAccount.credentials?.upstream_kind === 'new_api' ? 'new_api' : 'sub2api'
+    editBaseUrl.value = String(newAccount.credentials?.base_url || '')
+    loadModelRestrictionFromMapping(newAccount.credentials?.model_mapping as Record<string, unknown> | undefined)
   } else if (newAccount.type === 'upstream' && newAccount.credentials) {
     const credentials = newAccount.credentials as Record<string, unknown>
     editBaseUrl.value = (credentials.base_url as string) || ''
@@ -5512,6 +6098,35 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     selectedErrorCodes.value = []
   }
   editApiKey.value = ''
+  openAIIgnoreDefaultServiceTierDowngradeEnabled.value =
+    newAccount.platform === 'openai' && newAccount.type === 'apikey' &&
+    isCustomOpenAIBaseUrl(editBaseUrl.value) && extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true
+  savedBillingBaseUrl.value = billingBaseUrl.value
+}
+
+const changePlatform = (platform: unknown) => {
+  const source = props.account
+  if (!source || typeof platform !== 'string' || platform === editingAccount.value?.platform ||
+      !platformOptions.value.some(option => option.value === platform)) return
+  const common = { ...form }
+  const pauseOnExpiry = autoPauseOnExpired.value
+  const currentCost = costMultiplier.value
+  const currentApiKey = editApiKey.value
+  const currentBaseUrl = editBaseUrl.value
+  const next = platform === source.platform ? source : platformAccountDraft(source, platform, selectableGroups.value)
+  editingAccount.value = next
+  syncFormFromAccount(next)
+  if (source.type === 'apikey') {
+    // These are portable edits owned by this dialog, including on switch-back.
+    // Keep them outside the persisted prop; reopening still resets the draft.
+    editApiKey.value = currentApiKey
+    editBaseUrl.value = currentBaseUrl
+  }
+  const compatibleGroups = form.group_ids
+  Object.assign(form, common, { group_ids: compatibleGroups })
+  autoPauseOnExpired.value = pauseOnExpiry
+  costMultiplier.value = currentCost
+  resetGrokDiagnostics()
 }
 
 async function loadTLSProfiles() {
@@ -5532,6 +6147,7 @@ watch(
       return
     }
     if (!wasShow || newAccount !== previousAccount) {
+      editingAccount.value = newAccount
       syncFormFromAccount(newAccount)
       loadTLSProfiles()
     }
@@ -5583,15 +6199,16 @@ const addAntigravityPresetMapping = (from: string, to: string) => {
 }
 
 const syncAntigravityUpstreamModels = async () => {
-  const account = props.account
+  const account = editingAccount.value
   if (!account?.id || isSyncingAntigravityUpstream.value) return
   const syncVersion = antigravityUpstreamSyncVersion
-  const isCurrentSync = () => syncVersion === antigravityUpstreamSyncVersion && props.show && props.account === account
+  const draftSnapshot = JSON.stringify([account.platform, account.type, account.credentials, antigravityModelMappings.value])
+  const isCurrentSync = () => syncVersion === antigravityUpstreamSyncVersion && props.show && editingAccount.value === account
 
   isSyncingAntigravityUpstream.value = true
   try {
     const result = await adminAPI.accounts.syncUpstreamModels(account.id)
-    if (!isCurrentSync()) return
+    if (!isCurrentSync() || draftSnapshot !== JSON.stringify([account.platform, account.type, account.credentials, antigravityModelMappings.value])) return
     if (result.discovery_source !== 'upstream') {
       appStore.showWarning(t('admin.accounts.syncUpstreamModelsUnverified'))
       return
@@ -5695,9 +6312,9 @@ const removeErrorCode = (code: number) => {
   }
 }
 
-const addTempUnschedRule = (preset?: TempUnschedRuleForm) => {
+const addTempUnschedRule = (preset?: Omit<TempUnschedRuleForm, 'stream_timing_explicit'>) => {
   if (preset) {
-    tempUnschedRules.value.push({ ...preset })
+    tempUnschedRules.value.push({ ...preset, stream_timing_explicit: true })
     return
   }
   tempUnschedRules.value.push({
@@ -5705,8 +6322,17 @@ const addTempUnschedRule = (preset?: TempUnschedRuleForm) => {
     keywords: '',
     duration_minutes: 30,
     description: '',
-    scope: 'model'
+    scope: 'model',
+    stream_timing: 'before_stream',
+    stream_timing_explicit: true,
+    trigger_count: 1,
+    trigger_window_minutes: 5
   })
+}
+
+function chooseTempUnschedStreamTiming(rule: TempUnschedRuleForm, timing: TempUnschedulableStreamTiming) {
+  rule.stream_timing = timing
+  rule.stream_timing_explicit = true
 }
 
 const removeTempUnschedRule = (index: number) => {
@@ -5729,6 +6355,9 @@ const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
     duration_minutes: number
     description: string
     scope: TempUnschedulableScope
+    stream_timing?: TempUnschedulableStreamTiming
+    trigger_count: number
+    trigger_window_minutes: number
   }> = []
 
   for (const rule of rules) {
@@ -5744,13 +6373,19 @@ const buildTempUnschedRules = (rules: TempUnschedRuleForm[]) => {
     if (keywords.length === 0) {
       continue
     }
-    out.push({
+    const next: (typeof out)[number] = {
       error_code: Math.trunc(errorCode),
       keywords,
       duration_minutes: Math.trunc(duration),
       description: rule.description.trim(),
-      scope: rule.scope
-    })
+      scope: rule.scope,
+      trigger_count: resolveTempUnschedTriggerCount(rule.trigger_count),
+      trigger_window_minutes: resolveTempUnschedTriggerWindow(rule.trigger_window_minutes)
+    }
+    if (rule.stream_timing_explicit) {
+      next.stream_timing = rule.stream_timing === 'after_stream' ? 'after_stream' : 'before_stream'
+    }
+    out.push(next)
   }
 
   return out
@@ -5776,7 +6411,10 @@ const applyTempUnschedConfig = (credentials: Record<string, unknown>) => {
 
 
 function supportsAccountSchedulingThresholdOverridePlatform(platform: Account['platform'] | undefined) {
-  return platform === 'openai' || platform === 'anthropic' || platform === 'grok'
+  // 与后端 AllowedSchedulingThresholdPlatforms 共用同一清单（系统设置页也用这份），
+  // 避免前端入口与后端白名单再次漂移。
+  if (!platform) return false
+  return (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(platform)
 }
 
 function normalizeAccountSchedulingThresholdOverride(value: unknown): number | null {
@@ -5817,7 +6455,7 @@ function loadAccountSchedulingThresholdOverride(
 const applyAccountSchedulingThresholdOverridePatch = (
   credentials: Record<string, unknown>,
   currentCredentials: Record<string, unknown>,
-  platform: Account['platform'] | undefined = props.account?.platform
+  platform: Account['platform'] | undefined = editingAccount.value?.platform
 ) => {
   if (!supportsAccountSchedulingThresholdOverridePlatform(platform)) {
     return
@@ -5825,6 +6463,14 @@ const applyAccountSchedulingThresholdOverridePatch = (
   const current = normalizeAccountSchedulingThresholdOverride(
     currentCredentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY]
   )
+  if (isOllamaCreditsAccount.value) {
+    if (current !== null) {
+      credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = null
+    } else {
+      delete credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY]
+    }
+    return
+  }
   if (!accountSchedulingThresholdOverrideEnabled.value) {
     if (current !== null) {
       credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = null
@@ -5853,7 +6499,11 @@ function loadTempUnschedRules(credentials?: Record<string, unknown>) {
       keywords: formatTempUnschedKeywords(entry.keywords),
       duration_minutes: toPositiveNumber(entry.duration_minutes),
       description: typeof entry.description === 'string' ? entry.description : '',
-      scope: resolveTempUnschedScope(entry.scope, errorCode)
+      scope: resolveTempUnschedScope(entry.scope, errorCode),
+      stream_timing: explicitTempUnschedStreamTiming(entry.stream_timing) ?? resolveTempUnschedStreamTiming(entry.stream_timing, errorCode),
+      stream_timing_explicit: explicitTempUnschedStreamTiming(entry.stream_timing) !== null,
+      trigger_count: resolveTempUnschedTriggerCount(entry.trigger_count),
+      trigger_window_minutes: resolveTempUnschedTriggerWindow(entry.trigger_window_minutes)
     }
   })
 }
@@ -5882,10 +6532,9 @@ function loadQuotaControlSettings(account: Account) {
 
   // OpenAI OAuth only uses the shared RPM fields; Anthropic uses the full quota controls below.
   if (account.platform === 'openai' && account.type === 'oauth') {
-    if (account.base_rpm != null && account.base_rpm > 0) {
-      rpmLimitEnabled.value = true
-      baseRpm.value = account.base_rpm
-    }
+    // Preserve explicit zero (disabled), including when the DTO omits base_rpm.
+    const savedRPM = account.extra?.base_rpm ?? account.base_rpm
+    baseRpm.value = savedRPM == null ? 0 : Number(savedRPM)
     return
   }
 
@@ -5971,6 +6620,46 @@ function resolveTempUnschedScope(value: unknown, errorCode: number | null): Temp
   return errorCode === 401 ? 'account' : 'model'
 }
 
+function explicitTempUnschedStreamTiming(value: unknown): TempUnschedulableStreamTiming | null {
+  const timing = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (timing === 'before_stream' || timing === 'after_stream') {
+    return timing
+  }
+  return null
+}
+
+// 旧规则没有 stream_timing。表单仍按当前后端行为回显一个选项：
+// 401/403/429/503/529 今天可以在部分流中途触发，其余错误码（含 502）不可以。
+// 回显不等于迁移。未改这个选项时保存必须继续省略 stream_timing，
+// 否则一次只改账号名的保存会把 Anthropic 529 旧规则写成 after_stream，
+// 让原本不处理的流输出后 overloaded_error 开始冷却。
+function resolveTempUnschedStreamTiming(value: unknown, errorCode: number | null): TempUnschedulableStreamTiming {
+  const explicit = explicitTempUnschedStreamTiming(value)
+  if (explicit) {
+    return explicit
+  }
+  if (errorCode != null && [401, 403, 429, 503, 529].includes(errorCode)) {
+    return 'after_stream'
+  }
+  return 'before_stream'
+}
+
+function resolveTempUnschedTriggerCount(value: unknown): number {
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 1) {
+    return 1
+  }
+  return Math.min(1000, Math.trunc(num))
+}
+
+function resolveTempUnschedTriggerWindow(value: unknown): number {
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 1) {
+    return 1
+  }
+  return Math.trunc(num)
+}
+
 const splitTempUnschedKeywords = (value: string) => {
   return value
     .split(/[,;]/)
@@ -5986,7 +6675,7 @@ function toPositiveNumber(value: unknown) {
   return Math.trunc(num)
 }
 
-const needsMixedChannelCheck = () => props.account?.platform === 'antigravity' || props.account?.platform === 'anthropic'
+const needsMixedChannelCheck = () => editingAccount.value?.platform === 'antigravity' || editingAccount.value?.platform === 'anthropic'
 
 const buildMixedChannelDetails = (resp?: CheckMixedChannelResponse) => {
   const details = resp?.details
@@ -6038,15 +6727,15 @@ const ensureAntigravityMixedChannelConfirmed = async (onConfirm: () => Promise<v
   if (antigravityMixedChannelConfirmed.value) {
     return true
   }
-  if (!props.account) {
+  if (!editingAccount.value) {
     return false
   }
 
   try {
     const result = await adminAPI.accounts.checkMixedChannelRisk({
-      platform: props.account.platform,
+      platform: editingAccount.value.platform,
       group_ids: form.group_ids,
-      account_id: props.account.id
+      account_id: editingAccount.value.id
     })
     if (!result.has_risk) {
       return true
@@ -6123,7 +6812,7 @@ const saveAutoBPSRule = async (accountID: number) => {
 
 const submitUpdateAccount = async (accountID: number, updatePayload: Record<string, unknown>) => {
   if (releaseInitialModelSelection.value) {
-    updatePayload.credentials = { ...(updatePayload.credentials as Record<string, unknown> ?? props.account?.credentials), oauth_initial_selected_models: null }
+    updatePayload.credentials = { ...(updatePayload.credentials as Record<string, unknown> ?? editingAccount.value?.credentials), oauth_initial_selected_models: null }
   }
   submitting.value = true
   try {
@@ -6151,14 +6840,31 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 }
 
 const handleSubmit = async () => {
+  if (poolModeEnabled.value && !validPoolErrorGuard(poolErrorGuard.value)) {
+    appStore.showError(t('admin.accounts.poolErrorGuard.invalid'))
+    return
+  }
   if (bpsDefaults.loading.value) return
-  if (!props.account) return
-  const accountID = props.account.id
-  if (props.account.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value && (excelBPSEnabled.value || excelBPS403RecoveryPending.value) && excelBPSAutoDisableOn403.value && excelBPSAutoRecoverOn403.value && !isValidBPSRecoveryInterval(excelBPSRecoveryIntervalMinutes.value)) {
+  if (!editingAccount.value) return
+  if (openaiProxySupported.value &&
+    openaiProxyMode.value === 'request' && openaiProxyIds.value.length === 0) {
+    appStore.showError(t('admin.accounts.openai.proxyRequired'))
+    return
+  }
+  const accountID = editingAccount.value.id
+  if (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth') {
+    const rpm = baseRpm.value == null || String(baseRpm.value).trim() === '' ? 0 : Number(baseRpm.value)
+    if (!Number.isInteger(rpm) || rpm < 0 || rpm > 10000) {
+      appStore.showError(t('admin.accounts.quotaControl.rpmLimit.invalidLimit'))
+      return
+    }
+    baseRpm.value = rpm
+  }
+  if (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth' && !isSparkShadow.value && (excelBPSEnabled.value || excelBPS403RecoveryPending.value) && excelBPSAutoDisableOn403.value && excelBPSAutoRecoverOn403.value && !isValidBPSRecoveryInterval(excelBPSRecoveryIntervalMinutes.value)) {
     appStore.showError(t('admin.accounts.openai.excelBPS403RecoveryIntervalInvalid'))
     return
   }
-  if (props.account.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value && excelBPSEnabled.value && excelBPSAutoMoveOn403.value) {
+  if (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth' && !isSparkShadow.value && excelBPSEnabled.value && excelBPSAutoMoveOn403.value) {
     const target = Number(excelBPS403TargetGroupID.value)
     if (excelBPS403TargetGroupID.value === '' || !Number.isSafeInteger(target) || target < 0 ||
       !excelBPS403GroupOptions.value.some(option => option.value === target)) {
@@ -6176,18 +6882,38 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.pleaseSelectStatus'))
     return
   }
-	if (autoResetCreditEnabled.value) {
-		const thresholds = [autoResetCredit5hThreshold.value, autoResetCredit7dThreshold.value]
-		if (thresholds.some((value) => !Number.isFinite(value) || (value !== 0 && value < 0.1) || value > 100)) {
-			appStore.showError(t('admin.accounts.autoResetCredit.thresholdInvalid'))
-			return
-		}
-	}
+  if (
+    editingAccount.value.platform === 'openai' &&
+    editingAccount.value.type === 'oauth' &&
+    !isSparkShadow.value &&
+    autoResetCreditEnabled.value
+  ) {
+    if (!autoResetCredit5hSelected.value && !autoResetCredit7dSelected.value) {
+      appStore.showError(t('admin.accounts.autoResetCredit.conditionRequired'))
+      return
+    }
+    if (
+      (autoResetCredit5hSelected.value && !isValidAutoResetThreshold(autoResetCredit5hThreshold.value)) ||
+      (autoResetCredit7dSelected.value && !isValidAutoResetThreshold(autoResetCredit7dThreshold.value))
+    ) {
+      appStore.showError(t('admin.accounts.autoResetCredit.thresholdInvalid'))
+      return
+    }
+  }
+
+  const ollamaMonthlyCreditUsd = isOllamaCreditsAccount.value
+    ? parseOllamaMonthlyCreditUsd(editOllamaMonthlyCreditUsd.value)
+    : null
+  if (isOllamaCreditsAccount.value && ollamaMonthlyCreditUsd === null) {
+    appStore.showError(t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsdInvalid'))
+    return
+  }
 
   const updatePayload: Record<string, unknown> = { ...form }
+  if (platformChanged.value) updatePayload.platform = editingAccount.value.platform
   // An unchanged OAuth status is a settings save, not an instruction to undo
   // an authentication failure or recovery that happened while the form was open.
-  if (props.account.platform === 'openai' && props.account.type === 'oauth' && form.status === props.account.status) {
+  if (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth' && form.status === editingAccount.value.status) {
     delete updatePayload.status
   }
   try {
@@ -6209,7 +6935,10 @@ const handleSubmit = async () => {
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
     // 整体覆盖：只带仍勾选的分组，没有列出的分组由后端恢复为不限制
     updatePayload.group_allowed_models = buildGroupAllowedModelsPayload(form.group_ids, groupAllowedModels.value)
-    if (props.account.type === 'apikey') {
+    if (editingAccount.value.type === 'apikey') {
+      if (form.name === editingAccount.value.name) delete updatePayload.name
+      if (form.notes === (editingAccount.value.notes || '')) delete updatePayload.notes
+      updatePayload.upstream_billing_group_sync_enabled = upstreamGroupSyncEnabled.value
       updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
       updatePayload.upstream_billing_rate_sync_enabled = upstreamBillingRateSyncEnabled.value
       if (upstreamBillingRateSyncEnabled.value) {
@@ -6218,9 +6947,10 @@ const handleSubmit = async () => {
     }
 
     // For apikey type, handle credentials update
-    if (props.account.type === 'apikey') {
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
-      const shouldApplyModelMapping = !(props.account.platform === 'openai' && (openaiPassthroughEnabled.value || copilotSDKEnabled.value))
+    if (editingAccount.value.type === 'apikey') {
+      const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
+      const newBaseUrl = editBaseUrl.value.trim() || defaultBaseUrl.value
+      const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
       // API-key endpoints are redacted in responses. Send only replacements;
       // omitted base_url / api_base_urls keep the stored values on the server.
@@ -6232,6 +6962,10 @@ const handleSubmit = async () => {
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
       if (isCNApiKeyAccount.value) {
         newCredentials.account_mode = currentOpenCodeOrCNMode()
+        if (editingAccount.value.platform === 'ollama_cloud') {
+          if (ollamaMonthlyCreditUsd !== null) newCredentials.monthly_credit_usd = ollamaMonthlyCreditUsd
+          else delete newCredentials.monthly_credit_usd
+        }
         newCredentials.api_protocol = editApiProtocol.value
         if (editApiProtocol.value === 'adaptive') {
           const protocolBaseUrls: Record<string, string> = {}
@@ -6244,11 +6978,11 @@ const handleSubmit = async () => {
         } else if (currentCredentials.api_protocol === 'adaptive') {
           newCredentials.api_base_urls = {} // Explicitly leave Adaptive mode.
         }
-        if (providerRoutesByModel(props.account.platform)) {
+        if (providerRoutesByModel(editingAccount.value.platform)) {
           applyOpenCodeGoProtocolRules(newCredentials, editOpenCodeGoProtocolRules.value, 'edit')
         }
         // 智谱团队版 Coding Plan：组织/项目 ID 写入凭据（非空才写，清空即移除回落个人版路径）
-        if (props.account.platform === 'zhipu') {
+        if (editingAccount.value.platform === 'zhipu') {
           const org = editZhipuOrganization.value.trim()
           const project = editZhipuProject.value.trim()
           if (org) {
@@ -6262,13 +6996,17 @@ const handleSubmit = async () => {
         }
       }
 
+      if (editingAccount.value.platform === 'qwen') {
+        applyQwenCacheSettings(newCredentials, qwenSessionCache.value, qwenStrictAffinity.value)
+      }
+
       // Handle API key
       // 后端响应已脱敏：currentCredentials 不会再包含 api_key 原文。
       // 用户填入新值则覆盖；留空时优先看 credentials_status.has_api_key；
       // 若后端尚未升级（无 credentials_status），回退读旧结构 currentCredentials.api_key。
       // 两者都无才报错。
       const hasExistingApiKey =
-        props.account.credentials_status?.has_api_key ?? Boolean(currentCredentials.api_key)
+        editingAccount.value.credentials_status?.has_api_key ?? Boolean(currentCredentials.api_key)
       if (editApiKey.value.trim()) {
         newCredentials.api_key = editApiKey.value.trim()
       } else if (!hasExistingApiKey) {
@@ -6287,7 +7025,7 @@ const handleSubmit = async () => {
       } else if (currentCredentials.model_mapping) {
         newCredentials.model_mapping = currentCredentials.model_mapping
       }
-      if (props.account.platform === 'openai') {
+      if (editingAccount.value.platform === 'openai') {
         applyOpenAIEndpointCapabilities(newCredentials)
         const compactModelMapping = buildModelMappingObject('mapping', [], openAICompactModelMappings.value)
         if (compactModelMapping) {
@@ -6299,6 +7037,7 @@ const handleSubmit = async () => {
 
       // Add pool mode if enabled
       if (poolModeEnabled.value) {
+        applyPoolErrorGuard(newCredentials, true, poolErrorGuard.value)
         newCredentials.pool_mode = true
         newCredentials.pool_mode_retry_count = normalizePoolModeRetryCount(poolModeRetryCount.value)
         const parsedRetryStatusCodes = parsePoolModeRetryStatusCodes(poolModeRetryStatusCodesInput.value)
@@ -6308,6 +7047,7 @@ const handleSubmit = async () => {
           delete newCredentials.pool_mode_retry_status_codes
         }
       } else {
+        applyPoolErrorGuard(newCredentials, false, poolErrorGuard.value)
         delete newCredentials.pool_mode
         delete newCredentials.pool_mode_retry_count
         delete newCredentials.pool_mode_retry_status_codes
@@ -6315,9 +7055,10 @@ const handleSubmit = async () => {
 
       applyExplicitCacheUpstreamCredentials(
         newCredentials,
-        isGeminiCustomUpstream.value && explicitCacheUpstreamEnabled.value,
+        editingAccount.value.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,
         explicitCacheUpstreamMaxTTL.value
       )
+      if (editingAccount.value.platform === 'gemini') applyGeminiUpstreamProtocol(newCredentials, geminiUpstreamProtocol.value, geminiUpstreamURLs.value, editBaseUrl.value)
 
       // Add custom error codes if enabled
       if (customErrorCodesEnabled.value) {
@@ -6329,9 +7070,11 @@ const handleSubmit = async () => {
       }
 
       // Add header override if enabled for this API-key platform
-      if (isHeaderOverrideCapable(props.account.platform, 'apikey')) {
+      if (isHeaderOverrideCapable(editingAccount.value.platform, 'apikey')) {
         if (headerOverrideEnabled.value) {
-          const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+          const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+            allowVariables: headerOverrideAllowVariables.value
+          })
           if (headerError) {
             appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
             return
@@ -6348,8 +7091,16 @@ const handleSubmit = async () => {
       }
 
       updatePayload.credentials = newCredentials
-    } else if (props.account.type === 'upstream') {
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+    } else if (editingAccount.value.type === 'gateway') {
+      updatePayload.credentials = {
+        upstream_kind: gatewayKind.value,
+        base_url: editBaseUrl.value.trim(),
+        model_mapping: buildModelRestrictionMapping() ?? {},
+        ...(editApiKey.value.trim() ? { api_key: editApiKey.value.trim() } : {})
+      }
+      if (gatewayKind.value === 'sub2api') updatePayload.upstream_billing_probe_enabled = upstreamBillingAutoProbeEnabled.value
+    } else if (editingAccount.value.type === 'upstream') {
+      const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
 
       newCredentials.base_url = editBaseUrl.value.trim()
@@ -6367,10 +7118,10 @@ const handleSubmit = async () => {
       }
 
       updatePayload.credentials = newCredentials
-    } else if ((props.account.platform === 'gemini' || props.account.platform === 'anthropic') && props.account.type === 'service_account') {
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+    } else if ((editingAccount.value.platform === 'gemini' || editingAccount.value.platform === 'anthropic') && editingAccount.value.type === 'service_account') {
+      const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
-      const credentialsStatus = props.account.credentials_status
+      const credentialsStatus = editingAccount.value.credentials_status
 
       if (isVertexAPIKeyMode.value) {
         // API Key 已脱敏不再随 credentials 返回，存在性读 credentials_status；留空表示保留原 Key。
@@ -6442,8 +7193,8 @@ const handleSubmit = async () => {
       }
 
       updatePayload.credentials = newCredentials
-    } else if (props.account.type === 'bedrock') {
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+    } else if (editingAccount.value.type === 'bedrock') {
+      const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
 
       newCredentials.aws_region = editBedrockRegion.value.trim()
@@ -6471,6 +7222,7 @@ const handleSubmit = async () => {
 
       // Pool mode
       if (poolModeEnabled.value) {
+        applyPoolErrorGuard(newCredentials, true, poolErrorGuard.value)
         newCredentials.pool_mode = true
         newCredentials.pool_mode_retry_count = normalizePoolModeRetryCount(poolModeRetryCount.value)
         const parsedRetryStatusCodes = parsePoolModeRetryStatusCodes(poolModeRetryStatusCodesInput.value)
@@ -6480,6 +7232,7 @@ const handleSubmit = async () => {
           delete newCredentials.pool_mode_retry_status_codes
         }
       } else {
+        applyPoolErrorGuard(newCredentials, false, poolErrorGuard.value)
         delete newCredentials.pool_mode
         delete newCredentials.pool_mode_retry_count
         delete newCredentials.pool_mode_retry_status_codes
@@ -6502,7 +7255,7 @@ const handleSubmit = async () => {
       updatePayload.credentials = newCredentials
     } else {
       // For oauth/setup-token types, only update intercept_warmup_requests if changed
-      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+      const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
 
       applyInterceptWarmup(newCredentials, interceptWarmupRequests.value, 'edit')
@@ -6515,13 +7268,13 @@ const handleSubmit = async () => {
     }
 
     // OpenAI/Grok OAuth: persist model mapping to credentials
-    if ((props.account.platform === 'openai' || props.account.platform === 'grok') && props.account.type === 'oauth') {
+    if ((editingAccount.value.platform === 'openai' || editingAccount.value.platform === 'grok') && editingAccount.value.type === 'oauth') {
       const currentCredentials = isSparkShadow.value
         ? {}
         : (updatePayload.credentials as Record<string, unknown>) ||
-          ((props.account.credentials as Record<string, unknown>) || {})
+          ((editingAccount.value.credentials as Record<string, unknown>) || {})
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
-      if (props.account.platform === 'openai') {
+      if (editingAccount.value.platform === 'openai') {
         applyOpenAIModelMappingCredentials(newCredentials)
       } else {
         const modelMapping = buildModelRestrictionMapping()
@@ -6537,10 +7290,10 @@ const handleSubmit = async () => {
 
     // Grok OAuth: 自定义上游地址 + 请求头覆写。base_url 仅改写转发端点，
     // OAuth 授权与令牌刷新链路不读取该值；关闭开关即恢复默认官方网关。
-    if (props.account.platform === 'grok' && props.account.type === 'oauth') {
+    if (editingAccount.value.platform === 'grok' && editingAccount.value.type === 'oauth') {
       const currentCredentials =
         (updatePayload.credentials as Record<string, unknown>) ||
-        ((props.account.credentials as Record<string, unknown>) || {})
+        ((editingAccount.value.credentials as Record<string, unknown>) || {})
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
 
       if (grokOAuthCustomBaseUrlEnabled.value) {
@@ -6559,7 +7312,9 @@ const handleSubmit = async () => {
       }
 
       if (headerOverrideEnabled.value) {
-        const headerError = validateHeaderOverrideRows(headerOverrideRows.value)
+        const headerError = validateHeaderOverrideRows(headerOverrideRows.value, {
+            allowVariables: headerOverrideAllowVariables.value
+          })
         if (headerError) {
           appStore.showError(t(`admin.accounts.headerOverride.${headerError}`))
           return
@@ -6570,7 +7325,7 @@ const handleSubmit = async () => {
       updatePayload.credentials = newCredentials
 
       const newExtra: Record<string, unknown> = {
-        ...((props.account.extra as Record<string, unknown>) || {})
+        ...((editingAccount.value.extra as Record<string, unknown>) || {})
       }
       // Persist both states so a disabled account remains opted out when the
       // backend applies the default-enabled policy to missing values.
@@ -6578,30 +7333,31 @@ const handleSubmit = async () => {
       updatePayload.extra = newExtra
     }
 
-    if (props.account.platform === 'grok') {
+    if (editingAccount.value.platform === 'grok') {
       updatePayload.extra = {
-        ...((props.account.extra as Record<string, unknown>) || {}),
+        ...((editingAccount.value.extra as Record<string, unknown>) || {}),
         ...((updatePayload.extra as Record<string, unknown>) || {}),
-        [GROK_SKIP_FORBIDDEN_PAUSE_EXTRA_KEY]: grokSkipForbiddenPause.value
+        [GROK_SKIP_FORBIDDEN_PAUSE_EXTRA_KEY]: grokSkipForbiddenPause.value,
+        [GROK_SKIP_SERVER_ERROR_PAUSE_EXTRA_KEY]: grokSkipServerErrorPause.value
       }
     }
 
     // OpenAI: 手动覆盖订阅档位 plan_type（Plus / Pro 20x / Pro 5x / Business Standard / Business Premium / Free）。
     // 仅 OAuth 非影子账号：
     // 影子账号凭据由母账号管理(且后端会 sanitize),setup-token 无订阅调度语义。
-    if (props.account.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value) {
+    if (editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth' && !isSparkShadow.value) {
       const currentCredentials = (updatePayload.credentials as Record<string, unknown>) ||
-        ((props.account.credentials as Record<string, unknown>) || {})
+        ((editingAccount.value.credentials as Record<string, unknown>) || {})
       updatePayload.credentials = applyPlanType({ ...currentCredentials }, editPlanType.value)
     }
 
     // Antigravity: persist model mapping to credentials (applies to all antigravity types)
     // Antigravity 只支持映射模式
-    if (props.account.platform === 'antigravity') {
+    if (editingAccount.value.platform === 'antigravity') {
       const currentCredentials = (updatePayload.credentials as Record<string, unknown>) ||
-        ((props.account.credentials as Record<string, unknown>) || {})
+        ((editingAccount.value.credentials as Record<string, unknown>) || {})
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
-      if (props.account.type === 'oauth') {
+      if (editingAccount.value.type === 'oauth') {
         applyAntigravityProjectID(newCredentials, antigravityProjectId.value, 'edit')
       }
 
@@ -6623,8 +7379,8 @@ const handleSubmit = async () => {
     }
 
     // For antigravity accounts, handle mixed_scheduling and allow_overages in extra
-    if (props.account.platform === 'antigravity') {
-      const currentExtra = (props.account.extra as Record<string, unknown>) || {}
+    if (editingAccount.value.platform === 'antigravity') {
+      const currentExtra = (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (mixedScheduling.value) {
         newExtra.mixed_scheduling = true
@@ -6640,8 +7396,8 @@ const handleSubmit = async () => {
     }
 
     // For Anthropic OAuth/SetupToken accounts, handle quota control settings in extra
-    if (props.account.platform === 'anthropic' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) {
-      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
+    if (editingAccount.value.platform === 'anthropic' && (editingAccount.value.type === 'oauth' || editingAccount.value.type === 'setup-token')) {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
 
       // Window cost limit settings
@@ -6719,8 +7475,8 @@ const handleSubmit = async () => {
     }
 
     // For Anthropic API Key accounts, handle passthrough mode + web search emulation in extra
-    if (props.account.platform === 'anthropic' && props.account.type === 'apikey') {
-      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
+    if (editingAccount.value.platform === 'anthropic' && editingAccount.value.type === 'apikey') {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (anthropicPassthroughEnabled.value) {
         newExtra.anthropic_passthrough = true
@@ -6731,6 +7487,11 @@ const handleSubmit = async () => {
         newExtra.anthropic_strip_claude_code_identity = true
       } else {
         delete newExtra.anthropic_strip_claude_code_identity
+      }
+      if (cacheTtlBillingFromRequestEnabled.value) {
+        newExtra.cache_ttl_billing_from_request = true
+      } else {
+        delete newExtra.cache_ttl_billing_from_request
       }
       if (anthropicMimicClaudeCodeEnabled.value) {
         newExtra.anthropic_mimic_claude_code = true
@@ -6756,24 +7517,25 @@ const handleSubmit = async () => {
     }
 
     // For OpenAI OAuth/SetupToken/API Key accounts, handle passthrough mode in extra
-    if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
-      const currentExtra = (props.account.extra as Record<string, unknown>) || {}
+    if (editingAccount.value.platform === 'openai' && (editingAccount.value.type === 'oauth' || editingAccount.value.type === 'setup-token' || editingAccount.value.type === 'apikey')) {
+      const currentExtra = (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
-      if (props.account.type === 'oauth' && !isSparkShadow.value) newExtra.openai_siwc = siwcEnabled.value
+      if (editingAccount.value.type === 'oauth' && !isSparkShadow.value) newExtra.openai_siwc = siwcEnabled.value
       newExtra.openai_request_timezone = openAIRequestTimezone.value
-      if (props.account.type === 'apikey') {
+      if (editingAccount.value.type === 'apikey') {
         newExtra.extra_image_models = parseExtraImageModels(extraImageModels.value)
         newExtra.extra_image_model_prefixes = parseExtraImageModels(extraImageModelPrefixes.value)
       }
-      if (props.account.type === 'oauth') {
+      if (editingAccount.value.type === 'oauth') {
         applyAccountRPMSettings(newExtra, {
-          enabled: rpmLimitEnabled.value,
+          enabled: baseRpm.value !== 0,
           baseRpm: baseRpm.value,
           strict: true
         })
       }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
-      if (props.account.type === 'oauth' && !isSparkShadow.value && excelBPSEnabled.value) {
+      const hadCodexRequestCompression = currentExtra.codex_request_compression === true
+      if (editingAccount.value.type === 'oauth' && !isSparkShadow.value && excelBPSEnabled.value) {
         newExtra.openai_excel_bps = true
         newExtra.openai_excel_bps_config_mode = excelBPSMode.value
         if (excelBPSAllModels.value) {
@@ -6796,6 +7558,13 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.openai_excel_bps_mihomo
       }
+      if (openaiProxySupported.value) {
+        newExtra.openai_proxy_mode = openaiProxyMode.value
+        newExtra.openai_proxy_ids = [...openaiProxyIds.value]
+      } else {
+        delete newExtra.openai_proxy_mode
+        delete newExtra.openai_proxy_ids
+      }
       if (newExtra.openai_excel_bps === true && excelBPSCacheCreationAsInput.value) {
         newExtra.openai_excel_bps_cache_creation_as_input = true
       } else {
@@ -6806,18 +7575,25 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.openai_excel_bps_omit_unsupported_tools
       }
+      if (newExtra.openai_excel_bps === true && excelBPSWebSearch.value) {
+        newExtra.openai_excel_bps_web_search = true
+        newExtra.openai_excel_bps_web_search_auto = excelBPSWebSearchAuto.value
+      } else {
+        delete newExtra.openai_excel_bps_web_search
+        delete newExtra.openai_excel_bps_web_search_auto
+      }
       if (newExtra.openai_excel_bps === true && excelBPSIgnoreEncryptedContent.value) {
         newExtra.openai_excel_bps_ignore_encrypted_content = true
       } else {
         delete newExtra.openai_excel_bps_ignore_encrypted_content
       }
       // Preserve hidden routing options when editing a 403-disabled account.
-      const preserveDisabledBPS = props.account.type === 'oauth' && !isSparkShadow.value &&
+      const preserveDisabledBPS = editingAccount.value.type === 'oauth' && !isSparkShadow.value &&
         !excelBPSEnabled.value && excelBPS403RecoveryPending.value
       if (preserveDisabledBPS) {
         for (const key of ['openai_excel_bps_config_mode', 'openai_excel_bps_models', 'openai_excel_bps_mihomo', 'openai_excel_bps_proxy_source',
           'openai_excel_bps_cache_creation_as_input', 'openai_excel_bps_omit_unsupported_tools',
-          'openai_excel_bps_ignore_encrypted_content']) {
+          'openai_excel_bps_ignore_encrypted_content', 'openai_excel_bps_web_search', 'openai_excel_bps_web_search_auto']) {
           if (Object.prototype.hasOwnProperty.call(currentExtra, key)) newExtra[key] = currentExtra[key]
           else delete newExtra[key]
         }
@@ -6842,21 +7618,21 @@ const handleSubmit = async () => {
         delete newExtra.openai_excel_bps_auto_move_on_403
         delete newExtra.openai_excel_bps_403_target_group_id
       }
-      if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
+      if (editingAccount.value.type === 'oauth' || editingAccount.value.type === 'setup-token') {
         newExtra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
         newExtra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)
-      } else if (props.account.type === 'apikey') {
+      } else if (editingAccount.value.type === 'apikey') {
         newExtra.openai_apikey_responses_websockets_v2_mode = openaiAPIKeyResponsesWebSocketV2Mode.value
         newExtra.openai_apikey_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiAPIKeyResponsesWebSocketV2Mode.value)
       }
-      if (props.account.type === 'oauth' && openaiOAuthWSSSEAcceleration.value) {
+      if (editingAccount.value.type === 'oauth' && openaiOAuthWSSSEAcceleration.value) {
         newExtra.openai_oauth_ws_sse_acceleration = true
       } else {
         delete newExtra.openai_oauth_ws_sse_acceleration
       }
       delete newExtra.responses_websockets_v2_enabled
       delete newExtra.openai_ws_enabled
-      if (props.account.type === 'apikey' && copilotSDKEnabled.value) {
+      if (editingAccount.value.type === 'apikey' && copilotSDKEnabled.value) {
         newExtra.openai_copilot_sdk = true
       } else {
         delete newExtra.openai_copilot_sdk
@@ -6867,8 +7643,13 @@ const handleSubmit = async () => {
         delete newExtra.openai_passthrough
         delete newExtra.openai_oauth_passthrough
       }
+      if (openaiPassthroughEnabled.value && openaiPassthroughModelFilterEnabled.value) {
+        newExtra.openai_passthrough_model_filter = true
+      } else {
+        delete newExtra.openai_passthrough_model_filter
+      }
       // 缺省即保留 namespace，不写空值，避免 extra 里堆积默认项
-      if (props.account.type === 'oauth' && openaiFlattenNamespacesEnabled.value) {
+      if (editingAccount.value.type === 'oauth' && openaiFlattenNamespacesEnabled.value) {
         newExtra.openai_responses_flatten_namespaces = true
       } else {
         delete newExtra.openai_responses_flatten_namespaces
@@ -6878,17 +7659,22 @@ const handleSubmit = async () => {
       } else {
         newExtra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
       }
-      if (props.account.type === 'apikey' && openAIResponseTierBillingEnabled.value) {
+      if (editingAccount.value.type === 'apikey' && openAIResponseTierBillingEnabled.value) {
         newExtra.openai_response_tier_billing_enabled = true
       } else {
         delete newExtra.openai_response_tier_billing_enabled
+      }
+      if (editingAccount.value.type === 'apikey' && ignoreDefaultTierDowngrade.value) {
+        newExtra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true
+      } else {
+        delete newExtra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY]
       }
       if (openAICompactMode.value === 'auto') {
         delete newExtra.openai_compact_mode
       } else {
         newExtra.openai_compact_mode = openAICompactMode.value
       }
-      if (props.account.type === 'oauth') {
+      if (editingAccount.value.type === 'oauth') {
         if (prismBrowserEnabled.value) {
           newExtra.openai_prism_browser = true
           newExtra.openai_prism_browser_models = prismSupportedModels.filter(model => prismBrowserModels.value.includes(model))
@@ -6897,7 +7683,7 @@ const handleSubmit = async () => {
           delete newExtra.openai_prism_browser_models
         }
       }
-		if (props.account.type === 'apikey') {
+		if (editingAccount.value.type === 'apikey') {
         if (!openAITextGenerationCapabilityEnabled.value || openAIResponsesMode.value === 'auto') {
           delete newExtra.openai_responses_mode
         } else {
@@ -6934,10 +7720,25 @@ const handleSubmit = async () => {
 		} else {
 			delete newExtra.auto_pause_7d_disabled
 		}
-		if (props.account.type === 'oauth' && !isSparkShadow.value) {
+		if (editingAccount.value.type === 'oauth' && !isSparkShadow.value) {
 			newExtra.auto_reset_credit_enabled = autoResetCreditEnabled.value
-			newExtra.auto_reset_credit_5h_threshold = autoResetCredit5hThreshold.value / 100
-			newExtra.auto_reset_credit_7d_threshold = autoResetCredit7dThreshold.value / 100
+			newExtra.auto_reset_credit_5h_disabled = !autoResetCredit5hSelected.value
+			newExtra.auto_reset_credit_7d_disabled = !autoResetCredit7dSelected.value
+			const assignAutoResetThreshold = (
+				key: 'auto_reset_credit_5h_threshold' | 'auto_reset_credit_7d_threshold',
+				draft: number
+			) => {
+				const saved = editingAccount.value?.extra?.[key]
+				if (isValidAutoResetThreshold(draft)) {
+					newExtra[key] = draft / 100
+				} else if (typeof saved === 'number' && isValidAutoResetThreshold(saved * 100)) {
+					newExtra[key] = saved
+				} else {
+					delete newExtra[key]
+				}
+			}
+			assignAutoResetThreshold('auto_reset_credit_5h_threshold', autoResetCredit5hThreshold.value)
+			assignAutoResetThreshold('auto_reset_credit_7d_threshold', autoResetCredit7dThreshold.value)
 		}
 		// 运行态只允许后端服务更新，账号编辑不得回写旧状态。
 		delete newExtra.codex_auto_reset_credit_state
@@ -6958,7 +7759,7 @@ const handleSubmit = async () => {
           delete newExtra.codex_image_generation_explicit_tool_policy
       }
 
-      if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
+      if (editingAccount.value.type === 'oauth' || editingAccount.value.type === 'setup-token') {
         if (codexCLIOnlyEnabled.value) {
           newExtra.codex_cli_only = true
         } else if (hadCodexCLIOnlyEnabled) {
@@ -6974,11 +7775,19 @@ const handleSubmit = async () => {
         } else {
           delete newExtra.codex_cli_only_allow_app_server
         }
+        if (codexRequestCompressionEnabled.value) {
+          newExtra.codex_request_compression = true
+        } else if (hadCodexRequestCompression) {
+          // Write false explicitly so the stored value is cleared.
+          newExtra.codex_request_compression = false
+        } else {
+          delete newExtra.codex_request_compression
+        }
       }
 
       // 指纹收敛模式：默认 off（不写入）；device/session/full 是显式 opt-in，
       // 必须落键，否则管理员的选择会被后端当作"未设置"而回落到 off（#5610）。
-      if (props.account.type === 'oauth') {
+      if (editingAccount.value.type === 'oauth') {
         if (codexFingerprintMode.value !== 'off') {
           newExtra.codex_fingerprint_mode = codexFingerprintMode.value
         } else {
@@ -6990,15 +7799,21 @@ const handleSubmit = async () => {
     }
 
     // For apikey/bedrock/service_account accounts, handle quota_limit in extra
-    if (supportsAccountQuota(props.account.type)) {
+    if (supportsAccountQuota(editingAccount.value.type)) {
       const currentExtra = (updatePayload.extra as Record<string, unknown>) ||
-        (props.account.extra as Record<string, unknown>) || {}
+        (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       // 上游倍率自动探测对全部 API-key 平台开放（sub2api 上游即可应答），
       // Bedrock 凭证无静态 Key 不参与。
-      if (props.account.type === 'apikey') {
+      if (editingAccount.value.type === 'apikey') {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
+        delete newExtra.upstream_billing_group_sync_enabled
+        if (editingAccount.value.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
+          // 编辑弹窗统一通过 credentials.model_mapping 维护模型限制；清理历史 extra.allowed_models，
+          // 防止清空模型保存后被旧 extra.allowed_models 静默复活或绕过空清单拒绝。
+          delete newExtra.allowed_models
+        }
       }
       // Total quota
       if (editQuotaLimit.value != null && editQuotaLimit.value > 0) {
@@ -7051,8 +7866,8 @@ const handleSubmit = async () => {
 
     // 上游ID头名只在改动时写回 extra，避免用弹窗打开时的快照覆盖运行态键。
     const nextUpstreamRequestIdHeader = upstreamRequestIdHeader.value.trim()
-    if (nextUpstreamRequestIdHeader !== readUpstreamRequestIdHeader(props.account.extra)) {
-      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}
+    if (nextUpstreamRequestIdHeader !== readUpstreamRequestIdHeader(editingAccount.value.extra)) {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || (editingAccount.value.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (nextUpstreamRequestIdHeader) {
         newExtra.upstream_request_id_header = nextUpstreamRequestIdHeader
@@ -7067,20 +7882,78 @@ const handleSubmit = async () => {
       return
     }
     const costExtra: Record<string, unknown> = {
-      ...((updatePayload.extra as Record<string, unknown>) || props.account.extra || {})
+      ...((updatePayload.extra as Record<string, unknown>) || editingAccount.value.extra || {})
+    }
+    // This API-only setting has no editor control. Omit the loaded value so
+    // the repository keeps the latest basis, including a concurrent clear.
+    delete costExtra.token_procurement_basis
+    const originalPrices = readImagePrices(editingAccount.value.extra)
+    if (purchaseTiers.some(tier => String(imagePurchasePrices.value[tier]) !== String(originalPrices[tier]))) {
+      const prices: Record<string, number> = {}
+      for (const tier of purchaseTiers) {
+        const value = imagePurchasePrices.value[tier]
+        if (value === '') continue
+        const price = Number(value)
+        if (!isValidAccountCostMultiplier(price)) {
+          appStore.showError(t('admin.accounts.costMultiplierInvalid'))
+          return
+        }
+        prices[tier] = price
+      }
+      costExtra.image_purchase_prices = prices
+    } else {
+      delete costExtra.image_purchase_prices
     }
     // An unrelated edit must not restore a cost loaded before a probe updated it.
-    if (costMultiplier.value !== readAccountCostMultiplier(props.account.extra)) {
+    if (costMultiplier.value !== readAccountCostMultiplier(editingAccount.value.extra)) {
       costExtra.cost_multiplier = costMultiplier.value
     } else {
       delete costExtra.cost_multiplier
     }
-    if (props.account.type === 'apikey' && costMultiplierAutoSync.value !== (props.account.extra?.cost_multiplier_auto_sync !== false)) {
+    if (editingAccount.value.type === 'apikey' && costMultiplierAutoSync.value !== (editingAccount.value.extra?.cost_multiplier_auto_sync !== false)) {
       costExtra.cost_multiplier_auto_sync = costMultiplierAutoSync.value
     } else {
       delete costExtra.cost_multiplier_auto_sync
     }
+    if (editingAccount.value.platform === 'anthropic') {
+      const minimum = probePenaltyMinimum.value
+      if (!Number.isFinite(minimum) || minimum < 0 || minimum > 1000 || (probePenaltyEnabled.value && minimum <= 0) || Math.abs(minimum * 1e8 - Math.round(minimum * 1e8)) > 0.00001) {
+        appStore.showError(t('admin.accounts.probePenalty.invalid'))
+        return
+      }
+      const original = editingAccount.value.extra?.probe_penalty as { enabled?: boolean; minimum_charge?: number } | undefined
+      if (probePenaltyEnabled.value !== (original?.enabled === true) || minimum !== (original?.minimum_charge ?? 0.001)) {
+        costExtra.probe_penalty = { enabled: probePenaltyEnabled.value, minimum_charge: minimum }
+      } else {
+        delete costExtra.probe_penalty
+      }
+    }
+    delete costExtra.new_api_apply_usd_rate
+    if (supportsDomesticRouteProbe.value && domesticRouteAutoSchedule.value) {
+      costExtra.domestic_route_auto_schedule = true
+    } else {
+      delete costExtra.domestic_route_auto_schedule
+    }
+    const originalModelSync = editingAccount.value.extra?.model_whitelist_auto_sync == null || editingAccount.value.extra.model_whitelist_auto_sync.enabled === true
+    if (modelWhitelistAutoSync.value !== originalModelSync || (platformChanged.value && !modelWhitelistAutoSync.value)) {
+      costExtra.model_whitelist_auto_sync = { enabled: modelWhitelistAutoSync.value }
+    } else {
+      delete costExtra.model_whitelist_auto_sync
+    }
     updatePayload.extra = costExtra
+    if (
+      updatePayload.extra &&
+      typeof updatePayload.extra === 'object' &&
+      !(editingAccount.value.platform === 'openai' && editingAccount.value.type === 'oauth' && !isSparkShadow.value)
+    ) {
+      const sanitizedExtra = updatePayload.extra as Record<string, unknown>
+      delete sanitizedExtra.auto_reset_credit_enabled
+      delete sanitizedExtra.auto_reset_credit_5h_disabled
+      delete sanitizedExtra.auto_reset_credit_7d_disabled
+      delete sanitizedExtra.auto_reset_credit_5h_threshold
+      delete sanitizedExtra.auto_reset_credit_7d_threshold
+      delete sanitizedExtra.codex_auto_reset_credit_state
+    }
 
     const canContinue = await ensureAntigravityMixedChannelConfirmed(async () => {
       await submitUpdateAccount(accountID, updatePayload)

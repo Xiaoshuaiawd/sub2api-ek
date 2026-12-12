@@ -75,6 +75,11 @@ func UserID(v int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldUserID, v))
 }
 
+// TeamID applies equality check predicate on the "team_id" field. It's identical to TeamIDEQ.
+func TeamID(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldTeamID, v))
+}
+
 // ConcurrencyLimit applies equality check predicate on the "concurrency_limit" field. It's identical to ConcurrencyLimitEQ.
 func ConcurrencyLimit(v int) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldConcurrencyLimit, v))
@@ -108,6 +113,11 @@ func ReasoningEffort(v string) predicate.APIKey {
 // AllowLongContext applies equality check predicate on the "allow_long_context" field. It's identical to AllowLongContextEQ.
 func AllowLongContext(v bool) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldAllowLongContext, v))
+}
+
+// ContextTokenLimit applies equality check predicate on the "context_token_limit" field. It's identical to ContextTokenLimitEQ.
+func ContextTokenLimit(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldContextTokenLimit, v))
 }
 
 // LastUsedAt applies equality check predicate on the "last_used_at" field. It's identical to LastUsedAtEQ.
@@ -323,6 +333,56 @@ func UserIDIn(vs ...int64) predicate.APIKey {
 // UserIDNotIn applies the NotIn predicate on the "user_id" field.
 func UserIDNotIn(vs ...int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotIn(FieldUserID, vs...))
+}
+
+// TeamIDEQ applies the EQ predicate on the "team_id" field.
+func TeamIDEQ(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldTeamID, v))
+}
+
+// TeamIDNEQ applies the NEQ predicate on the "team_id" field.
+func TeamIDNEQ(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldTeamID, v))
+}
+
+// TeamIDIn applies the In predicate on the "team_id" field.
+func TeamIDIn(vs ...int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldTeamID, vs...))
+}
+
+// TeamIDNotIn applies the NotIn predicate on the "team_id" field.
+func TeamIDNotIn(vs ...int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldTeamID, vs...))
+}
+
+// TeamIDGT applies the GT predicate on the "team_id" field.
+func TeamIDGT(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldTeamID, v))
+}
+
+// TeamIDGTE applies the GTE predicate on the "team_id" field.
+func TeamIDGTE(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldTeamID, v))
+}
+
+// TeamIDLT applies the LT predicate on the "team_id" field.
+func TeamIDLT(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldTeamID, v))
+}
+
+// TeamIDLTE applies the LTE predicate on the "team_id" field.
+func TeamIDLTE(v int64) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldTeamID, v))
+}
+
+// TeamIDIsNil applies the IsNil predicate on the "team_id" field.
+func TeamIDIsNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldIsNull(FieldTeamID))
+}
+
+// TeamIDNotNil applies the NotNil predicate on the "team_id" field.
+func TeamIDNotNil() predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotNull(FieldTeamID))
 }
 
 // ConcurrencyLimitEQ applies the EQ predicate on the "concurrency_limit" field.
@@ -663,6 +723,46 @@ func AllowLongContextEQ(v bool) predicate.APIKey {
 // AllowLongContextNEQ applies the NEQ predicate on the "allow_long_context" field.
 func AllowLongContextNEQ(v bool) predicate.APIKey {
 	return predicate.APIKey(sql.FieldNEQ(FieldAllowLongContext, v))
+}
+
+// ContextTokenLimitEQ applies the EQ predicate on the "context_token_limit" field.
+func ContextTokenLimitEQ(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitNEQ applies the NEQ predicate on the "context_token_limit" field.
+func ContextTokenLimitNEQ(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitIn applies the In predicate on the "context_token_limit" field.
+func ContextTokenLimitIn(vs ...int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldIn(FieldContextTokenLimit, vs...))
+}
+
+// ContextTokenLimitNotIn applies the NotIn predicate on the "context_token_limit" field.
+func ContextTokenLimitNotIn(vs ...int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNotIn(FieldContextTokenLimit, vs...))
+}
+
+// ContextTokenLimitGT applies the GT predicate on the "context_token_limit" field.
+func ContextTokenLimitGT(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGT(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitGTE applies the GTE predicate on the "context_token_limit" field.
+func ContextTokenLimitGTE(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldGTE(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitLT applies the LT predicate on the "context_token_limit" field.
+func ContextTokenLimitLT(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLT(FieldContextTokenLimit, v))
+}
+
+// ContextTokenLimitLTE applies the LTE predicate on the "context_token_limit" field.
+func ContextTokenLimitLTE(v int) predicate.APIKey {
+	return predicate.APIKey(sql.FieldLTE(FieldContextTokenLimit, v))
 }
 
 // LastUsedAtEQ applies the EQ predicate on the "last_used_at" field.

@@ -23,12 +23,16 @@ import (
 // UserWithConcurrency wraps AdminUser with current concurrency info
 type UserWithConcurrency struct {
 	dto.AdminUser
-	AutoCreditOutstanding string `json:"auto_credit_outstanding"`
-	CurrentConcurrency    int    `json:"current_concurrency"`
+	AutoCreditOutstanding string                      `json:"auto_credit_outstanding"`
+	CurrentConcurrency    int                         `json:"current_concurrency"`
+	ConcurrencyAvailable  bool                        `json:"concurrency_available"`
+	CurrentRPM            *int                        `json:"current_rpm"`
+	LiveUsage             service.UserDisplaySnapshot `json:"live_usage"`
 }
 
 // UserHandler handles admin user management
 type UserHandler struct {
+	displayCache          *service.UserDisplayCache
 	autoCredit            service.AutoCreditRepository
 	adminService          service.AdminService
 	concurrencyService    *service.ConcurrencyService
@@ -49,7 +53,7 @@ func NewUserHandler(
 	userService *service.UserService,
 	settingService *service.SettingService,
 ) *UserHandler {
-	return &UserHandler{
+	h := &UserHandler{
 		adminService:          adminService,
 		concurrencyService:    concurrencyService,
 		userPlatformQuotaRepo: userPlatformQuotaRepo,
@@ -58,6 +62,8 @@ func NewUserHandler(
 		userService:           userService,
 		settingService:        settingService,
 	}
+	h.displayCache = h.newDisplayCache()
+	return h
 }
 
 // CreateUserRequest represents admin create user request
@@ -141,11 +147,12 @@ func (h *UserHandler) List(c *gin.Context) {
 	}
 
 	filters := service.UserListFilters{
-		Status:     c.Query("status"),
-		Role:       c.Query("role"),
-		Search:     search,
-		GroupName:  strings.TrimSpace(c.Query("group_name")),
-		Attributes: parseAttributeFilters(c),
+		SkipLiveUsage: true,
+		Status:        c.Query("status"),
+		Role:          c.Query("role"),
+		Search:        search,
+		GroupName:     strings.TrimSpace(c.Query("group_name")),
+		Attributes:    parseAttributeFilters(c),
 	}
 	if raw := strings.TrimSpace(c.Query("api_key_group_id")); raw != "" {
 		if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && id > 0 {
@@ -158,7 +165,7 @@ func (h *UserHandler) List(c *gin.Context) {
 		includeSubscriptions := parseBoolQueryWithDefault(raw, true)
 		filters.IncludeSubscriptions = &includeSubscriptions
 	}
-	principal := adminaccess.FromContext(c.Request.Context())
+	principal := adminaccess.RestrictedFromContext(c.Request.Context())
 	if principal != nil {
 		includeSubscriptions := false
 		filters.IncludeSubscriptions = &includeSubscriptions
@@ -179,18 +186,11 @@ func (h *UserHandler) List(c *gin.Context) {
 		return
 	}
 
-	// Batch get current concurrency (nil map if unavailable)
-	var loadInfo map[int64]*service.UserLoadInfo
-	if len(users) > 0 && h.concurrencyService != nil {
-		usersConcurrency := make([]service.UserWithConcurrency, len(users))
-		for i := range users {
-			usersConcurrency[i] = service.UserWithConcurrency{
-				ID:             users[i].ID,
-				MaxConcurrency: users[i].Concurrency,
-			}
-		}
-		loadInfo, _ = h.concurrencyService.GetUsersLoadBatch(c.Request.Context(), usersConcurrency)
+	ids := make([]int64, len(users))
+	for i := range users {
+		ids[i] = users[i].ID
 	}
+	snapshots := h.displayCache.Read(ids, false)
 
 	// Build response with concurrency info
 	debt := map[int64]string{}
@@ -210,9 +210,12 @@ func (h *UserHandler) List(c *gin.Context) {
 		out[i] = UserWithConcurrency{
 			AdminUser:             *dto.UserFromServiceAdmin(&users[i]),
 			AutoCreditOutstanding: debt[users[i].ID],
+			CurrentRPM:            snapshots[users[i].ID].RPM.Value,
+			LiveUsage:             snapshots[users[i].ID],
 		}
-		if info := loadInfo[users[i].ID]; info != nil {
-			out[i].CurrentConcurrency = info.CurrentConcurrency
+		if count := snapshots[users[i].ID].Concurrency.Value; count != nil {
+			out[i].CurrentConcurrency = *count
+			out[i].ConcurrencyAvailable = true
 		}
 	}
 
@@ -454,7 +457,7 @@ func (h *UserHandler) UpdateBalance(c *gin.Context) {
 		return dto.UserFromServiceAdmin(user), nil
 	}, func(data any) any {
 		// 成功确认不隐式授予用户资料或余额读取权限；缓存重放也必须经过此边界。
-		if adminaccess.FromContext(c.Request.Context()) != nil {
+		if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
 			return gin.H{"id": userID}
 		}
 		return data

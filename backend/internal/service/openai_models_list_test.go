@@ -209,6 +209,27 @@ func TestProjectAccountModelsPassthroughIgnoresStaleMappings(t *testing.T) {
 	require.JSONEq(t, string(body), string(projected))
 }
 
+func TestProjectAccountModelsPassthroughFilterKeepsSourceNames(t *testing.T) {
+	for _, codex := range []bool{false, true} {
+		t.Run(fmt.Sprint(codex), func(t *testing.T) {
+			account := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
+			account.Extra = map[string]any{"openai_passthrough": true, "openai_passthrough_model_filter": true}
+			account.Credentials["model_mapping"] = map[string]any{
+				"qwen3.8-max": "must-not-rewrite", "qwen3.8-*": "also-not-a-model", "absent-alias": "gpt-6.1-sol",
+			}
+			body := `{"object":"list","data":[{"id":"qwen3.8-max","display_name":"Qwen Max"},{"id":"qwen3.8-plus"},{"id":"gpt-6.1-sol"}]}`
+			want := `{"object":"list","data":[{"id":"qwen3.8-max","display_name":"Qwen Max"},{"id":"qwen3.8-plus"}]}`
+			if codex {
+				body = strings.NewReplacer(`"data"`, `"models"`, `"id"`, `"slug"`).Replace(body)
+				want = strings.NewReplacer(`"data"`, `"models"`, `"id"`, `"slug"`).Replace(want)
+			}
+			projected, err := projectAccountModelsBody([]byte(body), account, nil, codex)
+			require.NoError(t, err)
+			require.JSONEq(t, want, string(projected))
+		})
+	}
+}
+
 func TestFetchOpenAIModelsListEmptyAndMalformedResponses(t *testing.T) {
 	for _, body := range []string{`{"data":[]}`, `{"data":null}`, `{}`, `{"data":{}}`, `{"data":[{}]}`, `{"data":[null]}`} {
 		t.Run(body, func(t *testing.T) {
@@ -361,4 +382,26 @@ func TestApplyCodexModelsMappingPreservesUnchangedBodyAndETag(t *testing.T) {
 			require.Equal(t, `W/"upstream-validator"`, response.ETag)
 		})
 	}
+}
+
+func TestApplyCodexModelsMappingProjectsGPT63AstraAliasToUpstreamTarget(t *testing.T) {
+	account := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
+	account.Credentials["model_mapping"] = map[string]any{"gpt-6.3-astra": "gpt-5.6-sol"}
+	body := []byte(`{"models":[{"slug":"gpt-5.6-sol","display_name":"GPT-5.6 Sol","context_window":872000,"model_messages":{"instructions_template":"upstream"},"future_capability":{"enabled":true}}]}`)
+	response := &OpenAIModelsResponse{Body: body, ETag: `W/"upstream-validator"`}
+	group := &Group{Platform: PlatformOpenAI}
+
+	require.NoError(t, ApplyPinnedCodexModelsMapping(response, account, group))
+	var envelope struct {
+		Models []map[string]any `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body, &envelope))
+	require.Len(t, envelope.Models, 1)
+	model := envelope.Models[0]
+	require.Equal(t, "gpt-6.3-astra", model["slug"])
+	require.Equal(t, "gpt-6.3-astra", model["display_name"])
+	require.EqualValues(t, 872000, model["context_window"])
+	require.Equal(t, map[string]any{"instructions_template": "upstream"}, model["model_messages"])
+	require.Equal(t, map[string]any{"enabled": true}, model["future_capability"])
+	require.NotEqual(t, body, response.Body)
 }

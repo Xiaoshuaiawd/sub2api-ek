@@ -117,7 +117,9 @@ export default {
       urlCopied: '代理 URL 已复制',
       allProtocols: '全部协议',
       allStatus: '全部状态',
-      searchProxies: '搜索代理...',
+      searchProxies: '搜索代理名称或 IP...',
+      selectorAccountCount: '{count} 个账号',
+      selectorAccountCountTitle: '当前绑定此代理的账号数',
       protocols: {
         http: 'HTTP',
         https: 'HTTPS',
@@ -146,6 +148,7 @@ export default {
       batchTest: '批量测试',
       testFailed: '失败',
       latencyFailed: '链接失败',
+      lastCheckedAt: '检测于 {time}',
       batchTestEmpty: '暂无可测试的代理',
       batchTestDone: '批量测试完成，共测试 {count} 个代理',
       batchTestFailed: '批量测试失败',
@@ -524,6 +527,12 @@ export default {
 
     // Usage Records
     usage: {
+      platform: '平台',
+      allPlatforms: '全部平台',
+      unknownPlatform: '未知（历史记录）',
+      platformHistoryHint: '按请求发生时记录的平台筛选。未记录平台的历史数据保留在“未知（历史记录）”中。',
+      platformCleanupUnavailable: '清理记录前请重置平台筛选。',
+
       title: '使用记录',
       description: '查看和管理所有用户的使用记录',
       userFilter: '用户',
@@ -532,6 +541,7 @@ export default {
       searchAccountPlaceholder: '按名称搜索账号...',
       selectedUser: '已选择',
       user: '用户',
+      username: '用户名',
       account: '账户',
       group: '分组',
       requestId: '请求ID',

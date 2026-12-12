@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/apikey"
 	"github.com/Wei-Shaw/sub2api/ent/group"
 	"github.com/Wei-Shaw/sub2api/ent/schema/mixins"
+	"github.com/Wei-Shaw/sub2api/ent/usagelog"
 	"github.com/Wei-Shaw/sub2api/ent/user"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
@@ -43,6 +44,9 @@ func (r *apiKeyRepository) activeQuery() *dbent.APIKeyQuery {
 }
 
 func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) error {
+	if key.TeamID != nil {
+		return r.createTeamAPIKey(ctx, key)
+	}
 	if len(key.GroupIDs) > 1 {
 		return r.mutateWithGroups(ctx, key, func(ctx context.Context) error { return r.create(ctx, key) })
 	}
@@ -76,6 +80,7 @@ func (r *apiKeyRepository) create(ctx context.Context, key *service.APIKey) erro
 	if err == nil {
 		key.ID = created.ID
 		key.AllowLongContext = created.AllowLongContext
+		key.ContextTokenLimit = created.ContextTokenLimit
 		key.LastUsedAt = created.LastUsedAt
 		key.CreatedAt = created.CreatedAt
 		key.UpdatedAt = created.UpdatedAt
@@ -142,12 +147,14 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 		Select(
 			apikey.FieldID,
 			apikey.FieldUserID,
+			apikey.FieldTeamID,
 			apikey.FieldGroupID,
 			apikey.FieldName,
 			apikey.FieldStatus,
 			apikey.FieldModelMapping,
 			apikey.FieldReasoningEffort,
 			apikey.FieldAllowLongContext,
+			apikey.FieldContextTokenLimit,
 			apikey.FieldIPWhitelist,
 			apikey.FieldIPBlacklist,
 			apikey.FieldQuota,
@@ -161,6 +168,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 		WithUser(func(q *dbent.UserQuery) {
 			q.Select(
 				user.FieldID,
+				user.FieldSubsiteID,
 				user.FieldEmail,
 				user.FieldUsername,
 				user.FieldStatus,
@@ -229,7 +237,11 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 				group.FieldAllowMessagesDispatch,
 				group.FieldAllowLive,
 				group.FieldForceOpenaiFast,
+				group.FieldForceOpenaiUltrafast,
+				group.FieldForceOpenaiUltrafastOauthOnly,
+				group.FieldForceOpenaiFastOauthOnly,
 				group.FieldFreeOpenaiFast,
+				group.FieldFreeOpenaiUltrafast,
 				group.FieldDefaultMappedModel,
 				group.FieldMessagesDispatchModelConfig,
 				group.FieldModelAllowlist,
@@ -299,6 +311,9 @@ func (r *apiKeyRepository) update(ctx context.Context, key *service.APIKey, fiel
 	if fields.ReasoningEffort {
 		builder.SetReasoningEffort(key.ReasoningEffort)
 	}
+	if fields.ContextTokenLimit {
+		builder.SetContextTokenLimit(key.ContextTokenLimit)
+	}
 	if fields.AllowLongContext {
 		builder.SetAllowLongContext(key.AllowLongContext)
 	}
@@ -358,12 +373,14 @@ func (r *apiKeyRepository) update(ctx context.Context, key *service.APIKey, fiel
 	}
 
 	// IP 限制字段
-	if fields.IPRules {
+	if fields.IPRules || fields.IPWhitelist {
 		if len(key.IPWhitelist) > 0 {
 			builder.SetIPWhitelist(key.IPWhitelist)
 		} else {
 			builder.ClearIPWhitelist()
 		}
+	}
+	if fields.IPRules || fields.IPBlacklist {
 		if len(key.IPBlacklist) > 0 {
 			builder.SetIPBlacklist(key.IPBlacklist)
 		} else {
@@ -474,7 +491,7 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 }
 
 func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
-	q := r.activeQuery().Where(apikey.UserIDEQ(userID))
+	q := r.activeQuery().Where(apikey.UserIDEQ(userID), apikey.TeamIDIsNil())
 
 	if filters.Search != "" {
 		q = q.Where(apikey.Or(
@@ -508,7 +525,11 @@ func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, param
 		WithGroup().
 		Offset(params.Offset()).
 		Limit(params.Limit())
-	for _, order := range apiKeyListOrder(params) {
+	orders := apiKeyListOrder(params)
+	if strings.EqualFold(strings.TrimSpace(params.SortBy), "usage") {
+		orders = apiKeyUsageOrder(filters.UsageStartTime, filters.UsageEndTime, params.NormalizedSortOrder(pagination.SortOrderDesc))
+	}
+	for _, order := range orders {
 		keysQuery = keysQuery.Order(order)
 	}
 
@@ -696,6 +717,42 @@ func (r *apiKeyRepository) ListByGroupID(ctx context.Context, groupID int64, par
 		return nil, nil, err
 	}
 	return outKeys, paginationResultFromTotal(int64(total), params), nil
+}
+
+// apiKeyUsageOrder sums actual cost for each owned, filtered key before LIMIT/OFFSET.
+// The per-key date lookup uses the existing (api_key_id, created_at) covering index.
+func apiKeyUsageOrder(start, end time.Time, sortOrder string) []func(*entsql.Selector) {
+	now := time.Now()
+	if start.IsZero() {
+		start = now.AddDate(0, 0, -30)
+	}
+	if end.IsZero() {
+		end = now
+	}
+	return []func(*entsql.Selector){func(s *entsql.Selector) {
+		builder := entsql.Dialect(s.Dialect())
+		usage := builder.Table(usagelog.Table)
+		total := builder.Select(entsql.Sum(usage.C(usagelog.FieldActualCost))).From(usage).
+			Where(entsql.And(
+				entsql.ColumnsEQ(usage.C(usagelog.FieldAPIKeyID), s.C(apikey.FieldID)),
+				entsql.GTE(usage.C(usagelog.FieldCreatedAt), start),
+				entsql.LT(usage.C(usagelog.FieldCreatedAt), end),
+			))
+		s.OrderExpr(entsql.ExprFunc(func(b *entsql.Builder) {
+			b.WriteString("COALESCE((").Join(total).WriteString("), 0)")
+			if sortOrder == pagination.SortOrderAsc {
+				b.WriteString(" ASC")
+			} else {
+				b.WriteString(" DESC")
+			}
+		}))
+		// Stable ties prevent zero-usage keys from moving unpredictably across pages.
+		if sortOrder == pagination.SortOrderAsc {
+			s.OrderBy(entsql.Asc(s.C(apikey.FieldID)))
+		} else {
+			s.OrderBy(entsql.Desc(s.C(apikey.FieldID)))
+		}
+	}}
 }
 
 func apiKeyListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {
@@ -957,33 +1014,35 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		return nil
 	}
 	out := &service.APIKey{
-		ID:               m.ID,
-		UserID:           m.UserID,
-		Key:              m.Key,
-		Name:             m.Name,
-		Status:           m.Status,
-		ModelMapping:     m.ModelMapping,
-		ReasoningEffort:  m.ReasoningEffort,
-		AllowLongContext: m.AllowLongContext,
-		IPWhitelist:      m.IPWhitelist,
-		IPBlacklist:      m.IPBlacklist,
-		LastUsedAt:       m.LastUsedAt,
-		CreatedAt:        m.CreatedAt,
-		UpdatedAt:        m.UpdatedAt,
-		GroupID:          m.GroupID,
-		Quota:            m.Quota,
-		QuotaUsed:        m.QuotaUsed,
-		ExpiresAt:        m.ExpiresAt,
-		RateLimit5h:      m.RateLimit5h,
-		ConcurrencyLimit: m.ConcurrencyLimit,
-		RateLimit1d:      m.RateLimit1d,
-		RateLimit7d:      m.RateLimit7d,
-		Usage5h:          m.Usage5h,
-		Usage1d:          m.Usage1d,
-		Usage7d:          m.Usage7d,
-		Window5hStart:    m.Window5hStart,
-		Window1dStart:    m.Window1dStart,
-		Window7dStart:    m.Window7dStart,
+		ID:                m.ID,
+		UserID:            m.UserID,
+		TeamID:            m.TeamID,
+		Key:               m.Key,
+		Name:              m.Name,
+		Status:            m.Status,
+		ModelMapping:      m.ModelMapping,
+		ReasoningEffort:   m.ReasoningEffort,
+		AllowLongContext:  m.AllowLongContext,
+		ContextTokenLimit: m.ContextTokenLimit,
+		IPWhitelist:       m.IPWhitelist,
+		IPBlacklist:       m.IPBlacklist,
+		LastUsedAt:        m.LastUsedAt,
+		CreatedAt:         m.CreatedAt,
+		UpdatedAt:         m.UpdatedAt,
+		GroupID:           m.GroupID,
+		Quota:             m.Quota,
+		QuotaUsed:         m.QuotaUsed,
+		ExpiresAt:         m.ExpiresAt,
+		RateLimit5h:       m.RateLimit5h,
+		ConcurrencyLimit:  m.ConcurrencyLimit,
+		RateLimit1d:       m.RateLimit1d,
+		RateLimit7d:       m.RateLimit7d,
+		Usage5h:           m.Usage5h,
+		Usage1d:           m.Usage1d,
+		Usage7d:           m.Usage7d,
+		Window5hStart:     m.Window5hStart,
+		Window1dStart:     m.Window1dStart,
+		Window7dStart:     m.Window7dStart,
 	}
 	if m.Edges.User != nil {
 		out.User = userEntityToService(m.Edges.User)
@@ -1013,6 +1072,7 @@ func userEntityToService(u *dbent.User) *service.User {
 		Notes:                      u.Notes,
 		PasswordHash:               u.PasswordHash,
 		Role:                       u.Role,
+		SubsiteID:                  u.SubsiteID,
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,
@@ -1107,7 +1167,11 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		AllowMessagesDispatch:           g.AllowMessagesDispatch,
 		AllowLive:                       g.AllowLive,
 		ForceOpenAIFast:                 g.ForceOpenaiFast,
+		ForceOpenAIUltrafast:            g.ForceOpenaiUltrafast,
+		ForceOpenAIUltrafastOAuthOnly:   g.ForceOpenaiUltrafastOauthOnly,
+		ForceOpenAIFastOAuthOnly:        g.ForceOpenaiFastOauthOnly,
 		FreeOpenAIFast:                  g.FreeOpenaiFast,
+		FreeOpenAIUltrafast:             g.FreeOpenaiUltrafast,
 		RequireOAuthOnly:                g.RequireOauthOnly,
 		RequirePrivacySet:               g.RequirePrivacySet,
 		DefaultMappedModel:              g.DefaultMappedModel,

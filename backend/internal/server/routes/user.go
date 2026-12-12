@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"strings"
+
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -24,6 +26,12 @@ func RegisterUserRoutes(
 	authenticated.Use(panelRateLimiter.Global())
 	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
 	authenticated.Use(gin.HandlerFunc(auditLog))
+	if h.QQBot != nil {
+		bot := authenticated.Group("/user/qqbot")
+		bot.GET("/binding", h.QQBot.Binding)
+		bot.POST("/binding-code", panelRateLimiter.Heavy(), h.QQBot.CreateBindingCode)
+		bot.POST("/binding-confirm", h.QQBot.ConfirmBinding)
+	}
 	if h.Lottery != nil {
 		lottery := authenticated.Group("/lottery")
 		lottery.Use(handler.LotteryVisitorContext)
@@ -38,6 +46,7 @@ func RegisterUserRoutes(
 		user := authenticated.Group("/user")
 		{
 			user.GET("/profile", h.User.GetProfile)
+			user.GET("/auto-credit", h.User.GetMyAutoCredit)
 			if h.Admin != nil && h.Admin.Setting != nil {
 				user.GET("/key-risks", h.Admin.Setting.GetMyKeyRisks)
 				user.POST("/key-risks/:id/acknowledge", h.Admin.Setting.AcknowledgeMyKeyRisk)
@@ -47,10 +56,21 @@ func RegisterUserRoutes(
 				user.GET("/security/events", h.Admin.PromptAudit.MyPenaltyEvents)
 				user.GET("/security/events/:id", h.Admin.PromptAudit.MyPenaltyEvent)
 			}
+			if h.MCPOAuth != nil {
+				user.GET("/mcp/config", h.MCPOAuth.ConnectionConfig)
+				user.GET("/mcp/grants", h.MCPOAuth.ListGrants)
+				user.DELETE("/mcp/grants/:id", h.MCPOAuth.RevokeGrant)
+				user.GET("/mcp/authorize", h.MCPOAuth.Preview)
+				user.POST("/mcp/authorize", h.MCPOAuth.Decide)
+			}
 			user.PUT("/password", h.User.ChangePassword)
 			user.PUT("", h.User.UpdateProfile)
 			user.GET("/aff", h.User.GetAffiliate)
 			user.POST("/aff/transfer", h.User.TransferAffiliateQuota)
+			user.GET("/aff/agent/groups", h.User.GetMyAgentGroupRates)
+			user.PUT("/aff/agent/groups/:group_id/rate", h.User.UpdateMyAgentSellMultiplier)
+			user.GET("/aff/agent/settlements", h.User.GetMyAgentSettlements)
+			user.GET("/aff/agent/totals", h.User.GetMyAgentTotals)
 			user.POST("/account-bindings/email/send-code", h.User.SendEmailBindingCode)
 			user.POST("/account-bindings/email", h.User.BindEmailIdentity)
 			user.DELETE("/account-bindings/:provider", h.User.UnbindIdentity)
@@ -93,7 +113,13 @@ func RegisterUserRoutes(
 		// API Key管理
 		keys := authenticated.Group("/keys")
 		{
-			keys.GET("", h.APIKey.List)
+			keys.GET("", func(c *gin.Context) {
+				if strings.EqualFold(strings.TrimSpace(c.Query("sort_by")), "usage") {
+					panelRateLimiter.Heavy()(c)
+					return
+				}
+				c.Next()
+			}, h.APIKey.List)
 			// 必须在动态 /:id 路由之前注册，避免被参数路由吞掉。
 			keys.GET("/concurrency", h.APIKey.GetConcurrencyQueue)
 			keys.GET("/:id", h.APIKey.GetByID)
@@ -115,17 +141,24 @@ func RegisterUserRoutes(
 			channels.GET("/available", h.AvailableChannel.List)
 		}
 
+		// Video history is session-owned metadata, with bounded reads and no
+		// generation or billing action exposed through the panel.
+		videos := authenticated.Group("/video-tasks")
+		videos.Use(panelRateLimiter.Heavy())
+		videos.GET("", h.VideoTask.List)
+		videos.GET("/keys", h.VideoTask.Keys)
+		videos.GET("/:id", h.VideoTask.Get)
+		videos.GET("/:id/outputs/:output/content", h.VideoTask.Content)
+
 		// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）
 		usage := authenticated.Group("/usage")
 		usage.Use(panelRateLimiter.Heavy())
 		{
 			usage.GET("", h.Usage.List)
-			usage.GET("/traffic", h.Usage.Traffic)
-			usage.GET("/traffic/keys", h.Usage.TrafficKeys)
+			usage.POST("/settled-debits", h.Usage.SettledDebits)
 			usage.GET("/errors", h.Usage.ListErrors)
 			usage.GET("/errors/:id", h.Usage.GetErrorDetail)
 			usage.GET("/:id", h.Usage.GetByID)
-			usage.GET("/:id/timing", h.Usage.ObserverTiming)
 			usage.GET("/filter-options", h.Usage.ObserverFilterOptions)
 			usage.GET("/stats", h.Usage.Stats)
 			// User dashboard endpoints

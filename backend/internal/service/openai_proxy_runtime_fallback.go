@@ -45,7 +45,7 @@ func newRuntimeProxyFallbackChain(primary *Proxy) *runtimeProxyFallbackChain {
 	return chain
 }
 
-func (chain *runtimeProxyFallbackChain) next(ctx context.Context, s *OpenAIGatewayService) (runtimeProxyEgress, bool) {
+func (chain *runtimeProxyFallbackChain) next(ctx context.Context, s *OpenAIGatewayService, account *Account) (runtimeProxyEgress, bool) {
 	for chain.current != nil && ctx.Err() == nil {
 		current := chain.current
 		chain.current = nil
@@ -70,7 +70,7 @@ func (chain *runtimeProxyFallbackChain) next(ctx context.Context, s *OpenAIGatew
 			chain.urls[url] = true
 			now := time.Now()
 			if !duplicate && p.IsActive() && !p.IsExpired(now) &&
-				!s.getOpenAIProxyStreamCircuit().isBlocked(p.ID, now) {
+				!s.getOpenAIProxyStreamCircuit().isBlocked(openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: p.ID}, now) {
 				return runtimeProxyEgress{url: url,
 					proxyID: p.ID, proxyName: p.Name}, true
 			}
@@ -97,10 +97,10 @@ func (chain *runtimeProxyFallbackChain) next(ctx context.Context, s *OpenAIGatew
 // cycle, or proxyRepo unavailable). The target carries the actual proxy identity
 // for health/error attribution; zero explicitly identifies direct networking.
 func (s *OpenAIGatewayService) resolveRuntimeProxyFallback(ctx context.Context, account *Account) (runtimeProxyEgress, bool) {
-	if account == nil || account.Proxy == nil {
+	if account == nil || account.RequireInitialProxy() || account.Proxy == nil {
 		return runtimeProxyEgress{}, false
 	}
-	return newRuntimeProxyFallbackChain(account.Proxy).next(ctx, s)
+	return newRuntimeProxyFallbackChain(account.Proxy).next(ctx, s, account)
 }
 
 // Preserve errors.Is/As and the original message, while attributing failures
@@ -163,7 +163,7 @@ func (s *OpenAIGatewayService) doOpenAIProxyAttempt(req *http.Request, account *
 	if err = s.fenceAuthConnectionEgress(req.Context(), req, account); err != nil {
 		return nil, err
 	}
-	if s.pluginManager != nil && account.AuthConnectionID == "" && !s.codexTicketRequestBound(req, account) {
+	if s.pluginManager != nil && !account.OpenAIRequestProxyEnabled() && account.AuthConnectionID == "" && !s.codexTicketRequestBound(req, account) {
 		resp, handled, err := s.pluginManager.RoundTripOpenAIOAuth(req.Context(), req, target.url, account)
 		if handled {
 			if options, ok := pelicanTestOptionsFromContext(req.Context()); ok && options.nativeOAuthTransport != nil && !IsAstraSourceAcquisition(req.Context()) {
@@ -171,6 +171,9 @@ func (s *OpenAIGatewayService) doOpenAIProxyAttempt(req *http.Request, account *
 			}
 			return markOpenAIResponseEgress(resp, req, target.proxyID), err
 		}
+	}
+	if err := applyCodexRequestCompression(req, account); err != nil {
+		return nil, err
 	}
 	resp, err = s.httpUpstream.Do(req, target.url, account.ID, account.Concurrency)
 	if options, ok := pelicanTestOptionsFromContext(req.Context()); ok && options.nativeOAuthTransport != nil && !IsAstraSourceAcquisition(req.Context()) {
@@ -187,6 +190,15 @@ func (s *OpenAIGatewayService) doOpenAIProxyAttempt(req *http.Request, account *
 // that HTTP never received a connection before another egress may be tried.
 // A response (including its later stream failures) always ends this loop.
 func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, req *http.Request, account *Account, primaryProxyURL string) (*http.Response, error) {
+	if account.RequireInitialProxy() {
+		if err := account.ValidateInitialProxy(); err != nil {
+			return nil, err
+		}
+		if primaryProxyURL != account.Proxy.URL() {
+			return nil, ErrOAuthInitialProxyUnavailable
+		}
+		return s.doOpenAIProxyAttempt(req, account, runtimeProxyEgress{url: primaryProxyURL, proxyID: account.Proxy.ID, proxyName: account.Proxy.Name})
+	}
 	primary := runtimeProxyEgress{url: primaryProxyURL, proxyID: -1}
 	if primaryProxyURL == "" {
 		primary.proxyID = 0
@@ -194,7 +206,7 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 		primary.proxyID = account.Proxy.ID
 		primary.proxyName = account.Proxy.Name
 	}
-	if isControlledExperiment(ctx) || s.codexTicketPinsEgress(req, account) || account.Proxy == nil || primaryProxyURL == "" ||
+	if account.OpenAIRequestProxyEnabled() || isControlledExperiment(ctx) || s.codexTicketPinsEgress(req, account) || account.Proxy == nil || primaryProxyURL == "" ||
 		primaryProxyURL != account.Proxy.URL() ||
 		(account.Proxy.FallbackMode != FallbackModeDirect && account.Proxy.FallbackMode != FallbackModeProxy) {
 		return s.doOpenAIProxyAttempt(req, account, primary)
@@ -204,8 +216,8 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 	// A new request can select an authorized alternative before sending any
 	// bytes. This is not a replay and also works for non-rewindable bodies.
 	if account.Platform == PlatformOpenAI && primary.proxyID > 0 &&
-		s.getOpenAIProxyStreamCircuit().isBlocked(primary.proxyID, time.Now()) {
-		if fallback, ok := chain.next(ctx, s); ok {
+		s.getOpenAIProxyStreamCircuit().isBlocked(openAIProxyStreamCircuitKey{accountID: account.ID, proxyID: primary.proxyID}, time.Now()) {
+		if fallback, ok := chain.next(ctx, s, account); ok {
 			target = fallback
 			logger.L().With(zap.String("component", "service.openai_gateway")).Warn(
 				"openai.proxy_quarantine_fallback",
@@ -221,7 +233,7 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 		resp, err, unsent := s.doOpenAIProxyAttemptWithTrace(attemptReq, account, target)
 		if err == nil || resp != nil || !unsent || target.proxyID == 0 ||
 			ctx.Err() != nil || req.Context().Err() != nil || req.GetBody == nil ||
-			!classifyUpstreamTransportError(err).Persistent {
+			classifyUpstreamTransportError(err) == upstreamTransportTransient {
 			return resp, err
 		}
 		// A plugin may report having sent a request even when it did not emit
@@ -230,7 +242,7 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 		if errors.As(err, &pluginErr) && pluginErr.RequestSent {
 			return resp, err
 		}
-		next, ok := chain.next(ctx, s)
+		next, ok := chain.next(ctx, s, account)
 		if !ok {
 			return resp, err
 		}

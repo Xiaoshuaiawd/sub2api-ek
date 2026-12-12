@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 
 const { updateAccountMock } = vi.hoisted(() => ({ updateAccountMock: vi.fn() }))
@@ -52,9 +53,11 @@ const account = () => ({
 })
 
 function mountModal(overrides: Record<string, unknown> = {}) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(EditAccountModal, {
     props: { show: true, account: { ...account(), ...overrides }, proxies: [], groups },
-    global: { stubs: {
+    global: { plugins: [pinia], stubs: {
       BaseDialog: BaseDialogStub, Select: true, Icon: true, ProxySelector: true,
       GroupSelector: true, ModelWhitelistSelector: true
     } }
@@ -75,9 +78,9 @@ describe('EditAccountModal per-group model limits', () => {
 
   it('renders and saves the OpenAI OAuth strict RPM setting', async () => {
     const wrapper = mountModal({ platform: 'openai', type: 'oauth', base_rpm: 20, extra: { base_rpm: 20 } })
-    const settings = wrapper.findComponent({ name: 'AccountRpmSettings' })
+    const settings = wrapper.find('[data-testid="account-rpm-setting"]')
     expect(settings.exists()).toBe(true)
-    expect(settings.text()).toContain('admin.accounts.quotaControl.rpmLimit.openaiHint')
+    expect(settings.text()).toContain('admin.accounts.quotaControl.rpmLimit.editOpenaiHint')
     expect(settings.text()).not.toContain('admin.accounts.quotaControl.rpmLimit.strategyTiered')
     await settings.get('input[type="number"]').setValue('30')
     const payload = await submit(wrapper)
@@ -87,7 +90,7 @@ describe('EditAccountModal per-group model limits', () => {
 
   it.each(['apikey', 'setup-token'])('does not expose RPM controls for OpenAI %s', (type) => {
     const wrapper = mountModal({ platform: 'openai', type })
-    expect(wrapper.findComponent({ name: 'AccountRpmSettings' }).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="account-rpm-setting"]').exists()).toBe(false)
   })
 
   it('loads the saved limits and sends them back unchanged', async () => {

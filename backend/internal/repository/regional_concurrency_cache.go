@@ -3,14 +3,16 @@ package repository
 import (
 	"context"
 	"errors"
-	"github.com/Wei-Shaw/sub2api/internal/regional/control"
 	"net"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/regional/control"
 	"github.com/Wei-Shaw/sub2api/internal/regional/slots"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 // regionalConcurrencyCache keeps admission, FIFO, and Live ownership in SQL.
@@ -84,7 +86,23 @@ func (c *regionalConcurrencyCache) GetAccountConcurrency(ctx context.Context, id
 	return c.count(ctx, "account", id)
 }
 func (c *regionalConcurrencyCache) GetUserConcurrency(ctx context.Context, id int64) (int, error) {
-	return c.count(ctx, "user", id)
+	loads, err := c.GetUsersLoadBatch(ctx, []service.UserWithConcurrency{{ID: id}})
+	if err != nil {
+		return 0, err
+	}
+	return loads[id].CurrentConcurrency, nil
+}
+func (c *regionalConcurrencyCache) TrackUserSlot(ctx context.Context, id int64, request string) error {
+	if tracker, ok := c.ConcurrencyCache.(service.UserSlotTracker); ok {
+		return tracker.TrackUserSlot(ctx, id, request)
+	}
+	return errors.New("user slot tracking unavailable")
+}
+func (c *regionalConcurrencyCache) ReleaseTrackedUserSlot(ctx context.Context, id int64, request string) error {
+	if tracker, ok := c.ConcurrencyCache.(service.UserSlotTracker); ok {
+		return tracker.ReleaseTrackedUserSlot(ctx, id, request)
+	}
+	return nil
 }
 func (c *regionalConcurrencyCache) GetAccountConcurrencyBatch(ctx context.Context, ids []int64) (map[int64]int, error) {
 	return c.counts(ctx, "account", ids)
@@ -188,24 +206,66 @@ func (c *regionalConcurrencyCache) GetAccountsLoadBatch(ctx context.Context, acc
 	return out, nil
 }
 func (c *regionalConcurrencyCache) GetUsersLoadBatch(ctx context.Context, users []service.UserWithConcurrency) (map[int64]*service.UserLoadInfo, error) {
-	// The auxiliary Redis result contains local queue information only; replace
-	// all concurrency counts with the authoritative persistent budget.
-	out, err := c.ConcurrencyCache.GetUsersLoadBatch(ctx, users)
+	if len(users) == 0 {
+		return map[int64]*service.UserLoadInfo{}, nil
+	}
+	before, err := c.userLiveLoadSnapshot(ctx, users)
+	if err != nil {
+		return nil, err
+	}
+	liveCounts := make(map[int64]int)
+	excluded := make(map[int64][]string)
+	for _, row := range before {
+		if row.State == "active" {
+			if !row.Fresh {
+				return nil, errors.New("regional Live user statistics freshness unavailable")
+			}
+			liveCounts[row.UserID]++
+		}
+		// Closed/aborted handoffs also exclude their retired source, including
+		// when Redis cleanup failed or is still queued behind the SQL commit.
+		if row.Source != "" {
+			excluded[row.UserID] = append(excluded[row.UserID], row.Source)
+		}
+	}
+	var out map[int64]*service.UserLoadInfo
+	if len(excluded) > 0 {
+		reader, ok := c.ConcurrencyCache.(interface {
+			getUsersLoadBatchExcluding(context.Context, []service.UserWithConcurrency, map[int64][]string) (map[int64]*service.UserLoadInfo, error)
+		})
+		if !ok {
+			return nil, errors.New("regional user statistics reader unavailable")
+		}
+		out, err = reader.getUsersLoadBatchExcluding(ctx, users, excluded)
+	} else {
+		out, err = c.ConcurrencyCache.GetUsersLoadBatch(ctx, users)
+	}
+	if err != nil {
+		return nil, err
+	}
+	counts, err := c.userDisplayCounts(ctx, users)
 	if err != nil {
 		return nil, err
 	}
 	for _, u := range users {
-		n, err := c.GetUserConcurrency(ctx, u.ID)
-		if err != nil {
-			return nil, err
-		}
+		n := counts[u.ID]
 		if out[u.ID] == nil {
-			out[u.ID] = &service.UserLoadInfo{UserID: u.ID}
+			return nil, errors.New("regional user statistics incomplete")
 		}
+		n += out[u.ID].CurrentConcurrency + liveCounts[u.ID]
 		out[u.ID].CurrentConcurrency = n
 		if u.MaxConcurrency > 0 {
 			out[u.ID].LoadRate = (n + out[u.ID].WaitingCount) * 100 / u.MaxConcurrency
 		}
+	}
+	// Detect inserts, migration, refresh, close and abort across Redis sampling.
+	// A changed/expired proof is unknown, never an authoritative zero/double count.
+	after, err := c.userLiveLoadSnapshot(ctx, users)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(before, after) {
+		return nil, errors.New("regional Live user statistics changed during sampling")
 	}
 	return out, nil
 }
@@ -242,4 +302,34 @@ func (c *regionalConcurrencyCache) CheckRegionalSlots(ctx context.Context) error
 		}
 	}
 	return nil
+}
+
+// Batch the same primary/local count authority used by count(). This leaves
+// Live handoff freshness/exclusion checks around the sample unchanged.
+func (c *regionalConcurrencyCache) userDisplayCounts(ctx context.Context, users []service.UserWithConcurrency) (map[int64]int, error) {
+	ids := make([]int64, len(users))
+	for i, user := range users {
+		ids[i] = user.ID
+	}
+	query := `SELECT resource_id, primary_used+granted FROM regional_slot_budgets WHERE kind='user' AND resource_id=ANY($1::bigint[])`
+	args := []any{pq.Array(ids)}
+	if c.local != nil {
+		query = `SELECT resource_id, COALESCE(SUM(used),0) FROM regional_local_slot_grants WHERE kind='user' AND resource_id=ANY($1::bigint[]) AND region_id=$2 GROUP BY resource_id`
+		args = append(args, c.local.Region)
+	}
+	rows, err := c.database().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	counts := make(map[int64]int, len(ids))
+	for rows.Next() {
+		var id int64
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		counts[id] = count
+	}
+	return counts, rows.Err()
 }

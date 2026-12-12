@@ -10,6 +10,9 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import { formatDateLocalInput, getBrowserTimeZone } from '@/utils/format'
 
+const connectNavigation = vi.hoisted(() => ({ query: {} as Record<string, string>, push: vi.fn() }))
+vi.mock('vue-router', async (original) => ({ ...await original<typeof import('vue-router')>(), useRoute: () => connectNavigation, useRouter: () => ({ push: connectNavigation.push }) }))
+
 enableAutoUnmount(afterEach)
 
 const {
@@ -22,6 +25,7 @@ const {
   getAvailableGroups,
   getUserGroupRates,
   showError,
+  showInfo,
   showSuccess,
   copyToClipboard,
   isCurrentStep,
@@ -37,6 +41,7 @@ const {
   getAvailableGroups: vi.fn(),
   getUserGroupRates: vi.fn(),
   showError: vi.fn(),
+  showInfo: vi.fn(),
   showSuccess: vi.fn(),
   copyToClipboard: vi.fn(),
   isCurrentStep: vi.fn(),
@@ -116,6 +121,7 @@ vi.mock('@/api', () => ({
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     showError,
+    showInfo,
     showSuccess,
   }),
 }))
@@ -342,6 +348,8 @@ describe('user KeysView column settings', () => {
   })
 
   beforeEach(() => {
+    connectNavigation.query = {}
+    connectNavigation.push.mockReset()
     auth.isAdmin = false
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -359,6 +367,7 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockReset()
     getUserGroupRates.mockReset()
     showError.mockReset()
+    showInfo.mockReset()
     showSuccess.mockReset()
     copyToClipboard.mockReset()
     isCurrentStep.mockReset()
@@ -376,6 +385,84 @@ describe('user KeysView column settings', () => {
     getAvailableGroups.mockResolvedValue([])
     getUserGroupRates.mockResolvedValue({})
     isCurrentStep.mockReturnValue(false)
+  })
+
+  it('returns from the existing create form to the hub with only the created ID', async () => {
+    connectNavigation.query = { create: '1', returnTo: 'connect' }
+    const wrapper = await mountView()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    const vm = wrapper.vm as unknown as { formData: { name: string; group_id: number | null }; handleSubmit: () => Promise<void> }
+    vm.formData.name = 'Fictional setup key'
+    vm.formData.group_id = 1
+    await vm.handleSubmit()
+    expect(createKey).toHaveBeenCalled()
+    expect(connectNavigation.push).toHaveBeenCalledWith({ path: '/connect', query: { key: '1' } })
+  })
+
+  it('hands off only the clicked key and uses the configured API base independently of CCS', async () => {
+    const group = { id: 9, platform: 'openai' } as Group
+    setKeys(
+      { ...createApiKey(), group_id: group.id, group },
+      { ...createApiKey(), id: 2, name: '第二把密钥', key: 'sk-test-second+a&b', group_id: group.id, group }
+    )
+    getPublicSettings.mockResolvedValue({
+      api_base_url: 'https://gateway.example/relay/v1/',
+      site_name: '示例站',
+      hide_ccs_import_button: true
+    })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = await mountView()
+    const buttons = wrapper.findAll('[data-testid="magpie-import-button"]')
+    expect(buttons).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('keys.importToCcSwitch')
+    expect(open).not.toHaveBeenCalled()
+    await buttons[1].trigger('click')
+
+    expect(open).toHaveBeenCalledTimes(1)
+    const [href, target] = open.mock.calls[0]
+    const url = new URL(String(href))
+    expect(target).toBe('_self')
+    expect(url.protocol).toBe('magpie:')
+    expect(url.host).toBe('import')
+    expect(url.searchParams.get('name')).toBe('示例站')
+    expect(url.searchParams.get('catalog')).toBe('openai')
+    expect(url.searchParams.getAll('key')).toEqual(['sk-test-second+a&b'])
+    expect(url.searchParams.get('responses')).toBe('https://gateway.example/relay/v1')
+    expect(showInfo).toHaveBeenCalledWith('keys.magpieImport.openHelp', 6500)
+    expect(showError).not.toHaveBeenCalled()
+  })
+
+  it('waits for API address settings before allowing the handoff', async () => {
+    const settings = deferred<{ api_base_url: string }>()
+    getPublicSettings.mockReturnValue(settings.promise)
+    const group = { id: 9, platform: 'openai' } as Group
+    setKeys({ ...createApiKey(), group_id: group.id, group })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = await mountView()
+    const button = wrapper.get('[data-testid="magpie-import-button"]')
+    const actions = [
+      button,
+      wrapper.get('[data-testid="quick-config-button"]'),
+      wrapper.get('[data-testid="use-key-button"]'),
+      wrapper.get('[data-testid="ccswitch-import-button"]')
+    ]
+    for (const action of actions) expect(action.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    expect(open).not.toHaveBeenCalled()
+
+    settings.resolve({ api_base_url: 'https://gateway.example' })
+    await flushPromises()
+    for (const action of actions) expect(action.attributes('disabled')).toBeUndefined()
+    await button.trigger('click')
+    expect(new URL(String(open.mock.calls[0][0])).searchParams.get('chat')).toBe('https://gateway.example/v1')
+  })
+
+  it('does not open Magpie for a key with no assigned group', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = await mountView()
+    await wrapper.get('[data-testid="magpie-import-button"]').trigger('click')
+    expect(open).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('keys.magpieImport.unsupportedGroup')
   })
 
   it('keeps usage available alongside risk notices', async () => {
@@ -483,6 +570,53 @@ describe('user KeysView column settings', () => {
     expect(updateKey.mock.calls[0][1]).not.toHaveProperty('model_mapping')
     expect(updateKey.mock.calls[0][1]).not.toHaveProperty('reasoning_effort')
     expect(updateKey.mock.calls[0][1]).not.toHaveProperty('allow_long_context')
+  })
+
+  it.each([
+    { platform: 'openai', choice: 'codexHttp', app: 'codex', webSocket: false },
+    { platform: 'openai', choice: 'codexWebSocket', app: 'codex', webSocket: true },
+    { platform: 'antigravity', choice: 'geminiCli', app: 'gemini', webSocket: undefined },
+  ])('imports a $platform key to CC Switch after choosing $choice', async ({ platform, choice, app, webSocket }) => {
+    listKeys.mockResolvedValueOnce({
+      items: [{ ...createApiKey(), group_id: 1, group: { id: 1, name: 'Test group', platform } }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = await mountView()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+
+    try {
+      const importButton = getButtonByText(wrapper, 'keys.importToCcSwitch')
+      await importButton.trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+      await wrapper.get('[data-test="close-dialog"]').trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(open).not.toHaveBeenCalled()
+
+      await importButton.trigger('click')
+      await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
+      const params = new URL(open.mock.calls[0][0] as string).searchParams
+      expect(params.get('app')).toBe(app)
+
+      if (webSocket === undefined) {
+        expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
+        expect(params.has('config')).toBe(false)
+      } else {
+        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
+        const [, provider] = config.split('[model_providers.sub2api]\n')
+        expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
+        expect(provider).toContain(`base_url = "${window.location.origin}"`)
+        expect(provider).toContain('experimental_bearer_token = "sk-test-key"')
+      }
+    } finally {
+      open.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it.each([
@@ -936,6 +1070,10 @@ describe('user KeysView column settings', () => {
     expect(getDashboardApiKeysUsage).toHaveBeenLastCalledWith([1], expect.objectContaining({
       start_date: formatDateLocalInput(start), end_date: formatDateLocalInput(end), timezone: getBrowserTimeZone(),
     }))
+    expect(listKeys).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({
+      sort_by: 'usage', sort_order: 'desc',
+      start_date: formatDateLocalInput(start), end_date: formatDateLocalInput(end), timezone: getBrowserTimeZone(),
+    }), expect.any(Object))
     wrapper.findComponent(DateRangePicker).vm.$emit('change', {
       startDate: '2026-10-01', endDate: '2026-10-31', preset: null,
     })
@@ -945,6 +1083,44 @@ describe('user KeysView column settings', () => {
     expect(getDashboardApiKeysUsage).toHaveBeenLastCalledWith([1], expect.objectContaining({
       start_date: '2026-10-01', end_date: '2026-10-31', timezone: getBrowserTimeZone(),
     }))
+    expect(listKeys).toHaveBeenLastCalledWith(2, 20, expect.objectContaining({
+      sort_by: 'usage', sort_order: 'desc',
+      start_date: '2026-10-01', end_date: '2026-10-31', timezone: getBrowserTimeZone(),
+    }), expect.any(Object))
+  })
+
+  it('marks usage descending by default and toggles the actual header in both directions', async () => {
+    const wrapper = await mountView(true)
+    const header = wrapper.findAll('th').find(th => th.text() === 'Usage')!
+    expect(header.attributes('aria-sort')).toBe('descending')
+    for (const order of ['asc', 'desc'] as const) {
+      await header.trigger('click')
+      await flushPromises()
+      expect(header.attributes('aria-sort')).toBe(order === 'asc' ? 'ascending' : 'descending')
+      expect(listKeys).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({
+        sort_by: 'usage', sort_order: order, timezone: getBrowserTimeZone(),
+      }), expect.any(Object))
+    }
+  })
+
+  it('restarts at page one and clears selection on range changes while preserving sort direction', async () => {
+    const wrapper = await mountView()
+    const table = wrapper.findComponent({ name: 'DataTable' })
+    table.vm.$emit('sort', 'usage', 'asc')
+    await flushPromises()
+    await wrapper.get('[data-test="page-2"]').trigger('click')
+    await flushPromises()
+    table.vm.$emit('update:selectedKeys', [1])
+    await nextTick()
+    wrapper.findComponent(DateRangePicker).vm.$emit('change', {
+      startDate: '2026-10-05', endDate: '2026-10-06', preset: null,
+    })
+    await flushPromises()
+    expect(table.props('selectedKeys')).toEqual([])
+    expect(listKeys).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({
+      sort_by: 'usage', sort_order: 'asc',
+      start_date: '2026-10-05', end_date: '2026-10-06', timezone: getBrowserTimeZone(),
+    }), expect.any(Object))
   })
 
   it('offers calendar ranges without a 24-hour shortcut in the actual usage picker', async () => {
@@ -1189,6 +1365,8 @@ describe('user KeysView column settings', () => {
     { key: 'current_concurrency', order: 'asc' },
     { key: 'group', order: 'asc' },
     { key: 'group', order: 'desc' },
+    { key: 'usage', order: 'asc' },
+    { key: 'usage', order: 'desc' },
   ] as const)('keeps filters and resets pagination and selection when sorting $key $order', async ({ key, order }) => {
     getAvailableGroups.mockResolvedValue([{ id: 42, name: 'OpenAI' }])
     const wrapper = await mountView()
@@ -1228,6 +1406,11 @@ describe('user KeysView column settings', () => {
         group_id: 42,
         sort_by: key,
         sort_order: order,
+        ...(key === 'usage' ? {
+          start_date: expect.any(String),
+          end_date: expect.any(String),
+          timezone: getBrowserTimeZone(),
+        } : {}),
       },
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
@@ -1439,8 +1622,94 @@ describe('user KeysView column settings', () => {
       const wrapper = await mountView()
 
       expect(wrapper.find('[data-test="usage-pending"]').exists()).toBe(false)
-      expect(wrapper.get('[data-test="usage"]').text()).toContain('—')
+      const usage = () => wrapper.get('[data-test="usage"]').text()
+      expect(usage()).not.toContain('$')
+      expect(usage()).toContain('—')
+
+      getDashboardApiKeysUsage.mockResolvedValueOnce({
+        stats: { 1: { api_key_id: 1, today_actual_cost: 0, total_actual_cost: 12 } },
+      })
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(usage()).toContain('$0.0000')
+      expect(usage()).toContain('$12.0000')
+
+      await wrapper.get('button[title="Refresh"]').trigger('click')
+      await flushPromises()
+      expect(usage()).not.toContain('$')
       consoleError.mockRestore()
     })
   })
+})
+
+describe('Issue1081 multi-group site policy', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  beforeEach(() => {
+    auth.isAdmin = false
+    showError.mockReset(); showSuccess.mockReset(); isCurrentStep.mockReturnValue(false)
+    localStorage.clear()
+    listKeys.mockReset().mockResolvedValue({ items: [{ ...createApiKey(), group_id: 42, group_ids: [42, 43] }], total: 1 })
+    getAvailableGroups.mockResolvedValue([{ id: 42, name: 'Primary', platform: 'openai' }, { id: 43, name: 'Extra', platform: 'openai' }])
+    getUserGroupRates.mockResolvedValue({})
+    getDashboardApiKeysUsage.mockResolvedValue({ stats: {} })
+    getConcurrency.mockResolvedValue({ items: [] })
+    createKey.mockClear()
+    updateKey.mockClear()
+    createKey.mockResolvedValue(createApiKey())
+    updateKey.mockResolvedValue(createApiKey())
+  })
+
+  it.each([undefined, true, false])('gates create and edit for setting=%s while preserving configured bindings', async enabled => {
+    getPublicSettings.mockResolvedValue(enabled === undefined ? {} : { api_key_multi_group_enabled: enabled })
+    const wrapper = await mountView()
+    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    expect(wrapper.find('[data-testid="key-additional-groups"]').exists()).toBe(enabled !== false)
+    expect(wrapper.find('[data-testid="key-single-group-hint"]').exists()).toBe(enabled === false)
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    const payload = updateKey.mock.calls[0]?.[1]
+    expect(payload.group_id).toBe(42)
+    if (enabled === false) expect(payload).not.toHaveProperty('group_ids')
+    else expect(payload.group_ids).toEqual([42, 43])
+    await getButtonByText(wrapper, 'Create API Key').trigger('click')
+    expect(wrapper.find('[data-testid="key-additional-groups"]').exists()).toBe(enabled !== false)
+    await wrapper.get('[data-tour="key-form-name"]').setValue('fixture-created')
+    wrapper.getComponent('[data-tour="key-form-group"]').vm.$emit('update:modelValue', 42)
+    await nextTick()
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    expect(createKey.mock.calls[0]?.[9]).toEqual(enabled === false ? undefined : [42])
+    wrapper.unmount()
+  })
+
+  it('restores saved extras after a disabled editor is closed and the policy is re-enabled', async () => {
+    getPublicSettings.mockResolvedValue({ api_key_multi_group_enabled: false })
+    const disabled = await mountView()
+    await getButtonByText(disabled, 'common.edit').trigger('click')
+    expect(disabled.find('[data-testid="key-additional-groups"]').exists()).toBe(false)
+    disabled.unmount()
+    getPublicSettings.mockResolvedValue({ api_key_multi_group_enabled: true })
+    const enabled = await mountView()
+    await getButtonByText(enabled, 'common.edit').trigger('click')
+    expect(enabled.get<HTMLInputElement>('[data-testid="key-additional-groups"] input[value="43"]').element.checked).toBe(true)
+    enabled.unmount()
+  })
+  it('saves hidden extra bindings after filtering and sorting the edit dialog', async () => {
+    getPublicSettings.mockResolvedValue({ api_key_multi_group_enabled: true })
+    getAvailableGroups.mockResolvedValue([
+      { id: 42, name: 'Primary', platform: 'openai', rate_multiplier: 1 },
+      { id: 43, name: 'Existing Claude', platform: 'anthropic', rate_multiplier: 1.3 },
+      { id: 44, name: 'Extra GPT', platform: 'openai', rate_multiplier: 0.1 },
+    ])
+    const wrapper = await mountView()
+    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    await wrapper.get('[data-testid="group-platform-filter"]').setValue('openai')
+    await wrapper.get('[data-testid="group-rate-sort"]').setValue('asc')
+    expect(wrapper.find('[data-testid="key-additional-groups"] input[value="43"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="key-additional-groups"] input[value="44"]').setValue(true)
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    expect(updateKey.mock.calls[0]?.[1].group_ids).toEqual([42, 43, 44])
+  })
+
 })

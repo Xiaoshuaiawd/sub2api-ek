@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,12 @@ const (
 	OpsUpstreamErrorDetailKey  = "ops_upstream_error_detail"
 	OpsUpstreamErrorsKey       = "ops_upstream_errors"
 	OpsUpstreamModelKey        = "ops_upstream_model"
+
+	// OpsUpstreamEndpointKey 保存最近一次真实出站尝试的端点路径。由各实际
+	// forwarder 在发送前写入；GetUpstreamEndpoint（handler）优先消费它，
+	// 使失败日志报告真实上游路径而不是按 group/platform 推导的入站路径
+	// （例如 composite 组 inbound=/v1/chat/completions 实际打到 /v1/messages）。
+	OpsUpstreamEndpointKey = "ops_upstream_endpoint"
 
 	// Optional stage latencies (milliseconds) for troubleshooting and alerting.
 	OpsRequestDurationMsKey  = "ops_request_duration_ms"
@@ -110,6 +117,54 @@ func ClearOpsUpstreamModel(c *gin.Context) {
 	c.Set(OpsUpstreamModelKey, "")
 }
 
+// SetOpsUpstreamEndpoint records the endpoint path of the current outbound
+// attempt. Call it immediately before the request is dispatched so that error
+// paths (404/500, transport failures) still report the real upstream target.
+// Only the URL path is stored — never query strings, userinfo or credentials.
+func SetOpsUpstreamEndpoint(c *gin.Context, endpoint string) {
+	if c == nil {
+		return
+	}
+	if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
+		c.Set(OpsUpstreamEndpointKey, endpoint)
+	}
+}
+
+// GetOpsUpstreamEndpoint returns the endpoint recorded by the latest outbound
+// attempt in this request, or "" when no attempt was recorded.
+func GetOpsUpstreamEndpoint(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	value, exists := c.Get(OpsUpstreamEndpointKey)
+	if !exists {
+		return ""
+	}
+	endpoint, _ := value.(string)
+	return strings.TrimSpace(endpoint)
+}
+
+// ClearOpsUpstreamEndpoint invalidates attempt-scoped endpoint attribution
+// before a newly selected account starts its forward attempt.
+func ClearOpsUpstreamEndpoint(c *gin.Context) {
+	if c == nil {
+		return
+	}
+	c.Set(OpsUpstreamEndpointKey, "")
+}
+
+// SetOpsUpstreamRequestTarget snapshots the actual outbound request target and
+// the final mapped model immediately before dispatch. It is called by real
+// forwarders once the http.Request is built; a request that later fails still
+// keeps the metadata for ops error attribution.
+func SetOpsUpstreamRequestTarget(c *gin.Context, req *http.Request, model string) {
+	if c == nil || req == nil || req.URL == nil {
+		return
+	}
+	SetOpsUpstreamEndpoint(c, req.URL.Path)
+	SetOpsUpstreamModel(c, model)
+}
+
 func MarkOpsClientBusinessLimited(c *gin.Context, reason string) {
 	if c == nil {
 		return
@@ -180,12 +235,46 @@ func IsOpsRequestScopedError(c *gin.Context) bool {
 	return c != nil && c.GetBool(OpsRequestScopedErrorKey)
 }
 
+// OpsRecoveryFailure is trusted local compatibility evidence, never populated
+// from an upstream error envelope or client metadata.
+type OpsRecoveryFailure struct {
+	Subreason      string // fixed internal allowlist; not supplied by the client
+	Protocol       string
+	Phase          string
+	RequestWritten *bool // nil means no proof of whether the generation was sent
+	Controls       *OpsRecoveryControls
+}
+
+// OpsRecoveryControls contains value-free comparison outcomes for the final
+// encrypted-history wire check. It must never contain field values or hashes.
+type OpsRecoveryControls struct {
+	Observation               string `json:"observation"`
+	Snapshot                  string `json:"snapshot"`
+	Tools                     string `json:"tools"`
+	ToolChoice                string `json:"tool_choice"`
+	ParallelToolCalls         string `json:"parallel_tool_calls"`
+	Instructions              string `json:"instructions"`
+	DigestChanged             bool   `json:"digest_changed"`
+	PreviousResponseIDPresent bool   `json:"previous_response_id_present"`
+	ConversationPresent       bool   `json:"conversation_present"`
+}
+
+// OpsUpstreamWSFailure is set at the native upstream socket boundary, never
+// inferred from an error code. HTTP 101 is not an upstream business status.
+type OpsUpstreamWSFailure struct {
+	Phase     string
+	CloseCode int
+}
+
 // OpsStreamError 描述承载在 2xx 响应上的带内错误：网关在响应状态已固化为 200 之后
 // 就地以 SSE error 帧返回的错误（并发限流回退、Wait 后二次计费校验失败、流开始后才无
 // 可用账号等），以及上游 2xx 正文或事件里携带的错误结果（NonStream 标记非流式正文）。
 // 由于 HTTP 状态码停留在 2xx，ops_error_logger 中间件在 status<400 分支消费该标记并
 // 补记错误日志；标记方是 handler.handleStreamingAwareError 或各 service 的带内检测。
 type OpsStreamError struct {
+	UpstreamWSFailure *OpsUpstreamWSFailure
+	RecoveryFailure   *OpsRecoveryFailure
+	TransportFailure  *OpsTransportFailure
 	// BridgeFailure is set only by the local BPS conversion boundary. It keeps
 	// real upstream HTTP evidence while assigning failure ownership to gateway.
 	BridgeFailure *basispoints.BridgeFailure
@@ -444,11 +533,61 @@ func setOpsUpstreamError(c *gin.Context, upstreamStatusCode int, upstreamMessage
 	}
 }
 
+const openAI400HistoryDiagnosticKey = "openai_400_history_diagnostic"
+
+// Only fixed decisions, subreasons and booleans reach the existing Ops event JSON.
+// Applied means a replacement was prepared, not that upstream received it.
+type OpenAI400HistoryDiagnostic struct {
+	Applied   bool   `json:"applied"`
+	After409  bool   `json:"after_409"`
+	Decision  string `json:"decision"`
+	Subreason string `json:"subreason,omitempty"`
+}
+
+func sanitizeOpenAI400HistoryDiagnostic(d *OpenAI400HistoryDiagnostic) *OpenAI400HistoryDiagnostic {
+	if d == nil {
+		return nil
+	}
+	switch d.Decision {
+	case "disabled", "retry_exhausted", "canceled_or_output_started", "unsupported_context",
+		"delivery_unconfirmed", "history_integrity", "ownership_unavailable", "no_eligible_history",
+		"same_account_retry_scheduled":
+		copy := *d
+		if copy.Decision != "no_eligible_history" {
+			copy.Subreason = ""
+		} else {
+			switch copy.Subreason {
+			case "invalid_json", "provider_pointer", "input_not_array", "provider_reference", "provider_compaction",
+				"current_task_missing", "current_task_unreadable", "ciphertext_not_string",
+				"current_reasoning_ciphertext", "current_agent_ciphertext", "current_other_ciphertext",
+				"ciphertext_item_unsupported", "reasoning_field_unsupported", "reasoning_content_unsupported",
+				"reasoning_part_unsupported", "agent_content_unsupported", "current_part_ciphertext",
+				"no_ciphertext_converted", "serialization_failed":
+			default:
+				copy.Subreason = ""
+			}
+		}
+		return &copy
+	default:
+		return nil
+	}
+}
+
+func openAI400HistoryDiagnostic(c *gin.Context) *OpenAI400HistoryDiagnostic {
+	if c == nil {
+		return nil
+	}
+	v, _ := c.Get(openAI400HistoryDiagnosticKey)
+	d, _ := v.(*OpenAI400HistoryDiagnostic)
+	return sanitizeOpenAI400HistoryDiagnostic(d)
+}
+
 // OpsUpstreamErrorEvent describes one upstream error attempt during a single gateway request.
 // It is stored in ops_error_logs.upstream_errors as a JSON array.
 type OpsUpstreamErrorEvent struct {
-	AuthConnectionID string `json:"auth_connection_id,omitempty"`
-	AtUnixMs         int64  `json:"at_unix_ms,omitempty"`
+	EncryptedHistory400 *OpenAI400HistoryDiagnostic `json:"encrypted_history_400,omitempty"`
+	AuthConnectionID    string                      `json:"auth_connection_id,omitempty"`
+	AtUnixMs            int64                       `json:"at_unix_ms,omitempty"`
 
 	// Passthrough 表示本次请求是否命中“原样透传（仅替换认证）”分支。
 	// 该字段用于排障与灰度评估；存入 JSON，不涉及 DB schema 变更。
@@ -481,7 +620,7 @@ type OpsUpstreamErrorEvent struct {
 	// Best-effort upstream response capture (sanitized+trimmed).
 	UpstreamResponseBody string `json:"upstream_response_body,omitempty"`
 
-	// Kind: http_error | request_error | retry_exhausted | failover | bridge_error
+	// Kind: http_error | request_error | transport_error | retry_exhausted | failover | bridge_error
 	Kind string `json:"kind,omitempty"`
 	// Stage/Scope/Reason distinguish credential acquisition from inference
 	// without overloading upstream_status_code with a synthetic HTTP status.
@@ -491,6 +630,12 @@ type OpsUpstreamErrorEvent struct {
 
 	Message string `json:"message,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+
+	// ReportedHeaders are the request headers this attempt sent upstream that
+	// were produced by header-override variables ({{user_id}} etc.), keyed by
+	// lowercase header name. Only variable-driven headers are captured: static
+	// override values may hold relay secrets and must never be logged here.
+	ReportedHeaders map[string]string `json:"reported_headers,omitempty"`
 
 	// SkipMonitoring is request-local rule state. It is intentionally excluded
 	// from persisted attempt JSON. The logger consults it only when this event is
@@ -511,6 +656,11 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	if c == nil {
 		return
 	}
+	if ev.EncryptedHistory400 == nil {
+		ev.EncryptedHistory400 = openAI400HistoryDiagnostic(c)
+	} else {
+		ev.EncryptedHistory400 = sanitizeOpenAI400HistoryDiagnostic(ev.EncryptedHistory400)
+	}
 	if ev.AuthConnectionID == "" {
 		ev.AuthConnectionID = c.GetString("openai_auth_connection_id")
 	}
@@ -518,6 +668,17 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 		ev.AtUnixMs = time.Now().UnixMilli()
 	}
 	ev.Platform = strings.TrimSpace(ev.Platform)
+	// Request-selected exits are independent of the legacy single-proxy binding.
+	// Copy only durable, credential-free lease metadata for this exact account.
+	if value, ok := c.Get(openAIRequestProxyOpsKey); ok {
+		if route, ok := value.(*openAIRequestProxyRoute); ok && route != nil && route.accountID == ev.AccountID {
+			setUnknownOpsUpstreamProxy(&ev)
+			if route.lease.ProxyID > 0 {
+				id := route.lease.ProxyID
+				ev.ProxyID, ev.ProxyName = &id, route.lease.ProxyName
+			}
+		}
+	}
 	normalizeOpsUpstreamProxyAttribution(&ev)
 	ev.UpstreamRequestID = strings.TrimSpace(ev.UpstreamRequestID)
 	ev.UpstreamResponseBody = strings.TrimSpace(redactOpenAIEncryptedDiagnostic(ev.UpstreamResponseBody))
@@ -534,6 +695,9 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 			ev.Detail = ev.Message
 			ev.UpstreamResponseBody = ev.Message
 		}
+	}
+	if ev.ReportedHeaders == nil && c.Request != nil {
+		ev.ReportedHeaders = headerOverrideReportedHeaders(c.Request.Context(), ev.AccountID)
 	}
 
 	var existing []*OpsUpstreamErrorEvent

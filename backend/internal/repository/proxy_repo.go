@@ -303,16 +303,7 @@ func (r *proxyRepository) List(ctx context.Context, params pagination.Pagination
 
 // ListWithFilters lists proxies with optional filtering by protocol, status, and search query
 func (r *proxyRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, protocol, status, search string) ([]service.Proxy, *pagination.PaginationResult, error) {
-	q := r.client.Proxy.Query()
-	if protocol != "" {
-		q = q.Where(proxy.ProtocolEQ(protocol))
-	}
-	if status != "" {
-		q = q.Where(proxy.StatusEQ(status))
-	}
-	if search != "" {
-		q = q.Where(proxy.NameContainsFold(search))
-	}
+	q := r.filteredProxyQuery(protocol, status, search)
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -341,16 +332,7 @@ func (r *proxyRepository) ListWithFilters(ctx context.Context, params pagination
 
 // ListWithFiltersAndAccountCount lists proxies with filters and includes account count per proxy
 func (r *proxyRepository) ListWithFiltersAndAccountCount(ctx context.Context, params pagination.PaginationParams, protocol, status, search string) ([]service.ProxyWithAccountCount, *pagination.PaginationResult, error) {
-	q := r.client.Proxy.Query()
-	if protocol != "" {
-		q = q.Where(proxy.ProtocolEQ(protocol))
-	}
-	if status != "" {
-		q = q.Where(proxy.StatusEQ(status))
-	}
-	if search != "" {
-		q = q.Where(proxy.NameContainsFold(search))
-	}
+	q := r.filteredProxyQuery(protocol, status, search)
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -374,6 +356,23 @@ func (r *proxyRepository) ListWithFiltersAndAccountCount(ctx context.Context, pa
 	}
 
 	return r.buildProxyWithAccountCountResult(ctx, proxies, params, int64(total))
+}
+
+func (r *proxyRepository) filteredProxyQuery(protocol, status, search string) *dbent.ProxyQuery {
+	q := r.client.Proxy.Query()
+	if protocol != "" {
+		q = q.Where(proxy.ProtocolEQ(protocol))
+	}
+	if status != "" {
+		q = q.Where(proxy.StatusEQ(status))
+	}
+	if search = strings.TrimSpace(search); search != "" {
+		q = q.Where(proxy.Or(
+			proxy.NameContainsFold(search),
+			proxy.HostContainsFold(search),
+		))
+	}
+	return q
 }
 
 func (r *proxyRepository) listWithAccountCountSort(ctx context.Context, q *dbent.ProxyQuery, params pagination.PaginationParams, total int) ([]service.ProxyWithAccountCount, *pagination.PaginationResult, error) {
@@ -409,6 +408,11 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 		return nil, nil, err
 	}
 
+	dailyCounts, err := r.initialOAuthDailyCounts(ctx, proxies)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	result := make([]service.ProxyWithAccountCount, 0, len(proxies))
 	for i := range proxies {
 		proxyOut := proxyEntityToService(proxies[i])
@@ -416,8 +420,9 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 			continue
 		}
 		result = append(result, service.ProxyWithAccountCount{
-			Proxy:        *proxyOut,
-			AccountCount: counts[proxyOut.ID],
+			Proxy:           *proxyOut,
+			AccountCount:    counts[proxyOut.ID],
+			OAuthUsageToday: dailyCounts[proxyOut.ID],
 		})
 	}
 
@@ -488,21 +493,67 @@ func (r *proxyRepository) ExistsByHostPortAuth(ctx context.Context, host string,
 	return count > 0, err
 }
 
-// CountAccountsByProxyID returns the number of accounts using a specific proxy
+// configuredAccountProxyReferencesSQL describes saved configuration, not live
+// traffic. Retained request-mode groups count while BPS is temporarily off.
+// UNION deduplicates both repeated group entries and the legacy proxy_id field.
+const configuredAccountProxyReferencesSQL = `
+WITH configured_account_proxy_refs AS (
+	SELECT id AS account_id, proxy_id
+	FROM accounts
+	WHERE deleted_at IS NULL AND proxy_id IS NOT NULL
+	UNION
+	SELECT id AS account_id, proxy_id
+	FROM (
+		SELECT a.id, CASE
+			WHEN selected_id BETWEEN 1 AND 9223372036854775807
+				AND selected_id = trunc(selected_id) THEN selected_id::bigint
+			END AS proxy_id
+		FROM accounts a
+		CROSS JOIN LATERAL (SELECT CASE
+			WHEN a.extra ? 'openai_proxy_mode' THEN a.extra -> 'openai_proxy_ids'
+			ELSE a.extra -> 'openai_excel_bps_proxy_ids' END AS ids, CASE
+			WHEN a.extra ? 'openai_proxy_mode' THEN a.extra ->> 'openai_proxy_mode'
+			ELSE a.extra ->> 'openai_excel_bps_proxy_mode' END AS mode
+		) routing
+		CROSS JOIN LATERAL jsonb_array_elements(CASE
+			WHEN jsonb_typeof(routing.ids) = 'array'
+			THEN routing.ids ELSE '[]'::jsonb END) selected(value)
+		CROSS JOIN LATERAL (SELECT CASE
+			WHEN jsonb_typeof(selected.value) = 'number'
+			THEN selected.value::text::numeric END AS selected_id) parsed
+		-- Match strings.TrimSpace in the account auth-mode helpers.
+		CROSS JOIN (VALUES (U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000')) AS whitespace(chars)
+		CROSS JOIN LATERAL (SELECT
+			lower(btrim(COALESCE(a.credentials ->> 'auth_mode', ''), whitespace.chars)) AS auth_mode,
+			lower(btrim(COALESCE(a.credentials ->> 'openai_auth_mode', ''), whitespace.chars)) AS legacy_auth_mode
+		) auth
+		WHERE a.deleted_at IS NULL
+			AND a.platform = 'openai' AND a.type = 'oauth'
+			AND a.parent_account_id IS NULL
+			AND auth.auth_mode NOT IN ('agentidentity', 'personalaccesstoken', 'personal_access_token')
+			AND auth.legacy_auth_mode NOT IN ('personalaccesstoken', 'personal_access_token')
+			AND routing.mode = 'request'
+	) selected_refs
+	WHERE proxy_id IS NOT NULL
+)
+`
+
+// CountAccountsByProxyID returns the number of accounts configured for a proxy.
 func (r *proxyRepository) CountAccountsByProxyID(ctx context.Context, proxyID int64) (int64, error) {
 	var count int64
-	if err := scanSingleRow(ctx, r.sql, "SELECT COUNT(*) FROM accounts WHERE proxy_id = $1 AND deleted_at IS NULL", []any{proxyID}, &count); err != nil {
+	if err := scanSingleRow(ctx, r.sql, configuredAccountProxyReferencesSQL+"SELECT COUNT(*) FROM configured_account_proxy_refs WHERE proxy_id = $1", []any{proxyID}, &count); err != nil {
 		return 0, err
 	}
 	return count, nil
 }
 
 func (r *proxyRepository) ListAccountSummariesByProxyID(ctx context.Context, proxyID int64) ([]service.ProxyAccountSummary, error) {
-	rows, err := r.sql.QueryContext(ctx, `
-		SELECT id, name, platform, type, notes
-		FROM accounts
-		WHERE proxy_id = $1 AND deleted_at IS NULL
-		ORDER BY id DESC
+	rows, err := r.sql.QueryContext(ctx, configuredAccountProxyReferencesSQL+`
+		SELECT a.id, a.name, a.platform, a.type, a.notes
+		FROM accounts a
+		JOIN configured_account_proxy_refs refs ON refs.account_id = a.id
+		WHERE refs.proxy_id = $1
+		ORDER BY a.id DESC
 	`, proxyID)
 	if err != nil {
 		return nil, err
@@ -541,7 +592,7 @@ func (r *proxyRepository) ListAccountSummariesByProxyID(ctx context.Context, pro
 
 // GetAccountCountsForProxies returns a map of proxy ID to account count for all proxies
 func (r *proxyRepository) GetAccountCountsForProxies(ctx context.Context) (counts map[int64]int64, err error) {
-	rows, err := r.sql.QueryContext(ctx, "SELECT proxy_id, COUNT(*) AS count FROM accounts WHERE proxy_id IS NOT NULL AND deleted_at IS NULL GROUP BY proxy_id")
+	rows, err := r.sql.QueryContext(ctx, configuredAccountProxyReferencesSQL+"SELECT proxy_id, COUNT(*) AS count FROM configured_account_proxy_refs GROUP BY proxy_id")
 	if err != nil {
 		return nil, err
 	}
@@ -583,6 +634,11 @@ func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]ser
 	}
 
 	// Build result with account counts
+	dailyCounts, err := r.initialOAuthDailyCounts(ctx, proxies)
+	if err != nil {
+		return nil, err
+	}
+
 	result := make([]service.ProxyWithAccountCount, 0, len(proxies))
 	for i := range proxies {
 		proxyOut := proxyEntityToService(proxies[i])
@@ -590,8 +646,9 @@ func (r *proxyRepository) ListActiveWithAccountCount(ctx context.Context) ([]ser
 			continue
 		}
 		result = append(result, service.ProxyWithAccountCount{
-			Proxy:        *proxyOut,
-			AccountCount: counts[proxyOut.ID],
+			Proxy:           *proxyOut,
+			AccountCount:    counts[proxyOut.ID],
+			OAuthUsageToday: dailyCounts[proxyOut.ID],
 		})
 	}
 

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -20,34 +21,40 @@ const AutoConfigConcurrencyExtraKey = "auto_config_concurrency"
 
 // Initial account fields, BPS defaults, model billing and concurrency upgrades are independent.
 type OAuthAutoConfig struct {
-	OpenAIAPIKeyFallback                           OpenAIAPIKeyFallbackConfig `json:"openai_apikey_fallback"`
-	DegradationAction                              OAuthDegradationConfig     `json:"degradation_action"`
-	OpenAITwoFAAdmission                           OpenAITwoFAAdmissionConfig `json:"openai_two_fa_admission"`
-	OpenAITOTPRotateOn429                          bool                       `json:"openai_totp_rotate_on_429"`
-	OpenAIDisableSchedulingOn429                   bool                       `json:"openai_disable_scheduling_on_429"`
-	OpenAIDisableSchedulingOn4297dThresholdPercent float64                    `json:"openai_disable_scheduling_on_429_7d_threshold_percent"`
-	OpenAIWSMode                                   *string                    `json:"openai_ws_mode,omitempty"`
-	OpenAIWSSSEAcceleration                        *bool                      `json:"openai_ws_sse_acceleration,omitempty"`
-	QualityRule                                    *OAuthInitialQualityRule   `json:"quality_rule,omitempty"`
-	ModelMappings                                  []OAuthModelMappingRule    `json:"model_mappings"`
-	SelectedModels                                 []string                   `json:"selected_models"`
-	ModelBilling                                   ModelBillingConfig         `json:"model_billing"`
-	ExcelBPS                                       ExcelBPSDefaults           `json:"excel_bps"`
-	UpdatedAt                                      time.Time                  `json:"updated_at"`
-	Enabled                                        bool                       `json:"enabled"`
-	Platform                                       string                     `json:"platform"`
-	Priority                                       int                        `json:"priority"`
-	LoadFactor                                     int                        `json:"load_factor"`
-	Concurrency                                    int                        `json:"concurrency"`
-	GroupIDs                                       []int64                    `json:"group_ids"`
-	UpgradeEnabled                                 bool                       `json:"upgrade_enabled"`
-	UpgradeGroupIDs                                []int64                    `json:"upgrade_group_ids"`
-	SuccessesPerStep                               int                        `json:"successes_per_step"`
-	UpgradeStep                                    int                        `json:"upgrade_step"`
-	MaxConcurrency                                 int                        `json:"max_concurrency"`
-	CooldownSeconds                                int                        `json:"cooldown_seconds"`
-	CostMultiplier                                 float64                    `json:"cost_multiplier"`
-	Revision                                       string                     `json:"revision"`
+	AutoProxyEnabled                               bool                         `json:"auto_proxy_enabled"`
+	StaticProxyIDs                                 []int64                      `json:"static_proxy_ids"`
+	JSONImportAutoSchedule                         map[string]bool              `json:"json_import_auto_schedule,omitempty"`
+	TwoFALoginAutoSchedule                         map[string]bool              `json:"two_fa_login_auto_schedule,omitempty"`
+	APIKeyDisposition                              OAuthAPIKeyDispositionConfig `json:"apikey_disposition"`
+	OpenAIAPIKeyFallback                           OpenAIAPIKeyFallbackConfig   `json:"openai_apikey_fallback"`
+	DegradationAction                              OAuthDegradationConfig       `json:"degradation_action"`
+	OpenAITwoFAAdmission                           OpenAITwoFAAdmissionConfig   `json:"openai_two_fa_admission"`
+	OpenAITOTPRotateOn429                          bool                         `json:"openai_totp_rotate_on_429"`
+	OpenAIDisableSchedulingOn429                   bool                         `json:"openai_disable_scheduling_on_429"`
+	OpenAIDisableSchedulingOn4297dThresholdPercent float64                      `json:"openai_disable_scheduling_on_429_7d_threshold_percent"`
+	OpenAIWSMode                                   *string                      `json:"openai_ws_mode,omitempty"`
+	OpenAIWSSSEAcceleration                        *bool                        `json:"openai_ws_sse_acceleration,omitempty"`
+	QualityRule                                    *OAuthInitialQualityRule     `json:"quality_rule,omitempty"`
+	ModelMappings                                  []OAuthModelMappingRule      `json:"model_mappings"`
+	SelectedModels                                 []string                     `json:"selected_models"`
+	ModelBilling                                   ModelBillingConfig           `json:"model_billing"`
+	ExcelBPS                                       ExcelBPSDefaults             `json:"excel_bps"`
+	UpdatedAt                                      time.Time                    `json:"updated_at"`
+	Enabled                                        bool                         `json:"enabled"`
+	Platform                                       string                       `json:"platform"`
+	Priority                                       int                          `json:"priority"`
+	LoadFactor                                     int                          `json:"load_factor"`
+	Concurrency                                    int                          `json:"concurrency"`
+	BaseRPM                                        int                          `json:"base_rpm"`
+	GroupIDs                                       []int64                      `json:"group_ids"`
+	UpgradeEnabled                                 bool                         `json:"upgrade_enabled"`
+	UpgradeGroupIDs                                []int64                      `json:"upgrade_group_ids"`
+	SuccessesPerStep                               int                          `json:"successes_per_step"`
+	UpgradeStep                                    int                          `json:"upgrade_step"`
+	MaxConcurrency                                 int                          `json:"max_concurrency"`
+	CooldownSeconds                                int                          `json:"cooldown_seconds"`
+	CostMultiplier                                 float64                      `json:"cost_multiplier"`
+	Revision                                       string                       `json:"revision"`
 }
 
 func (c *OAuthAutoConfig) UnmarshalJSON(data []byte) error {
@@ -59,14 +66,23 @@ func (c *OAuthAutoConfig) UnmarshalJSON(data []byte) error {
 	if raw, exists := fields[OpenAIDisableSchedulingOn4297dThresholdExtraKey]; exists && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return errors.New("7d scheduling threshold must be a number")
 	}
+	if raw, exists := fields["base_rpm"]; exists && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("base RPM must be an integer")
+	}
 	return json.Unmarshal(data, (*configJSON)(c))
 }
 
 func DefaultOAuthAutoConfig() OAuthAutoConfig {
 	wsMode, wsSSEAcceleration := OpenAIWSIngressModeCtxPool, false
-	return OAuthAutoConfig{OpenAIAPIKeyFallback: DefaultOpenAIAPIKeyFallbackConfig(), OpenAIDisableSchedulingOn4297dThresholdPercent: DefaultOpenAIDisableSchedulingOn4297dThresholdPercent, DegradationAction: DefaultOAuthDegradationConfig(), OpenAIWSMode: &wsMode, OpenAIWSSSEAcceleration: &wsSSEAcceleration, OpenAITwoFAAdmission: DefaultOpenAITwoFAAdmissionConfig(), ModelMappings: defaultOAuthModelMappings(PlatformOpenAI), ModelBilling: DefaultModelBillingConfig(), ExcelBPS: DefaultExcelBPSDefaults(), Platform: PlatformOpenAI, Priority: 50, LoadFactor: 1, Concurrency: 3, CostMultiplier: 0.07, GroupIDs: []int64{}, UpgradeGroupIDs: []int64{}, SuccessesPerStep: 20, UpgradeStep: 1, MaxConcurrency: 100, CooldownSeconds: 60}
+	return OAuthAutoConfig{APIKeyDisposition: DefaultOAuthAPIKeyDispositionConfig(), OpenAIAPIKeyFallback: DefaultOpenAIAPIKeyFallbackConfig(), OpenAIDisableSchedulingOn4297dThresholdPercent: DefaultOpenAIDisableSchedulingOn4297dThresholdPercent, DegradationAction: DefaultOAuthDegradationConfig(), OpenAIWSMode: &wsMode, OpenAIWSSSEAcceleration: &wsSSEAcceleration, OpenAITwoFAAdmission: DefaultOpenAITwoFAAdmissionConfig(), ModelMappings: defaultOAuthModelMappings(PlatformOpenAI), ModelBilling: DefaultModelBillingConfig(), ExcelBPS: DefaultExcelBPSDefaults(), Platform: PlatformOpenAI, Priority: 50, LoadFactor: 1, Concurrency: 3, BaseRPM: 200, CostMultiplier: 0.07, GroupIDs: []int64{}, UpgradeGroupIDs: []int64{}, SuccessesPerStep: 20, UpgradeStep: 1, MaxConcurrency: 100, CooldownSeconds: 60}
 }
 func ValidateOAuthAutoConfig(c OAuthAutoConfig) error {
+	if err := validateInitialProxyPool(c); err != nil {
+		return err
+	}
+	if err := c.APIKeyDisposition.Validate(); err != nil {
+		return infraerrors.BadRequest("OAUTH_APIKEY_DISPOSITION_INVALID", err.Error())
+	}
 	if err := c.OpenAIAPIKeyFallback.Validate(); err != nil {
 		return err
 	}
@@ -103,6 +119,9 @@ func ValidateOAuthAutoConfig(c OAuthAutoConfig) error {
 	}
 	if c.Priority < 0 || c.Priority > 10000 || c.LoadFactor < 1 || c.LoadFactor > 10000 || c.Concurrency < 1 || c.Concurrency > 10000 {
 		return bad("priority must be 0–10000; concurrency and load factor must be 1–10000")
+	}
+	if c.BaseRPM < 0 || c.BaseRPM > 10000 {
+		return bad("base RPM must be 0–10000")
 	}
 	if _, ok := accountCostMultiplierNumber(c.CostMultiplier); !ok {
 		return bad("cost multiplier must be a finite number between 0 and 1000000")
@@ -170,17 +189,53 @@ func (s *SettingService) GetOAuthAutoConfig(ctx context.Context) (OAuthAutoConfi
 	}
 	return GetOAuthAutoConfig(ctx, s.settingRepo)
 }
+
+// A nil decision leaves ordinary account creation outside the import policy.
+func (c *OAuthAutoConfig) importScheduling(input *CreateAccountInput) *bool {
+	var choices map[string]bool
+	switch input.OAuthImportSource {
+	case OAuthImportJSON:
+		choices = c.JSONImportAutoSchedule
+	case OAuthImportTwoFA:
+		choices = c.TwoFALoginAutoSchedule
+	default:
+		return nil
+	}
+	enabled, configured := choices[c.Platform]
+	if !configured {
+		enabled = true
+	}
+	if enabled {
+		// The generic JSON backup and batch formats accept credential maps with
+		// metadata only. Import those settings, but keep the account paused.
+		account := Account{Platform: input.Platform, Type: input.Type, Credentials: input.Credentials}
+		if account.IsOpenAIAgentIdentity() {
+			_, err := agentIdentityKeyFromAccount(&account)
+			enabled = err == nil
+		} else {
+			access, _ := input.Credentials["access_token"].(string)
+			refresh, _ := input.Credentials["refresh_token"].(string)
+			enabled = strings.TrimSpace(access) != "" || strings.TrimSpace(refresh) != ""
+		}
+	}
+	return &enabled
+}
+
 func (s *adminServiceImpl) ApplyOAuthAutoConfig(ctx context.Context, input *CreateAccountInput) error {
 	if input == nil {
 		return ErrAccountNilInput
 	}
+	input.InitialProxyIDs = nil
+	input.InitialAPIKeyDisposition = nil
 	input.InitialQualityPlan = nil
 	input.InitialAdmissionPlan = nil
+	input.initialAutoSchedule = nil
 	input.Credentials = maps.Clone(input.Credentials)
 	delete(input.Credentials, OAuthInitialModelSelectionKey)
 	// Imported/user-supplied markers must not fabricate automatic-configuration history.
 	input.Extra = maps.Clone(input.Extra)
 	delete(input.Extra, "auto_config_initial_revision")
+	delete(input.Extra, OAuthInitialProxyRequiredExtraKey)
 	delete(input.Extra, OpenAITwoFAAdmissionExtraKey)
 	delete(input.Extra, OAuthDegradationActionExtraKey)
 	// Global initialization is an administrator policy. Observers explicitly
@@ -215,6 +270,22 @@ func (s *adminServiceImpl) ApplyOAuthAutoConfig(ctx context.Context, input *Crea
 	if err != nil {
 		return err
 	}
+	if c.APIKeyDisposition.Enabled {
+		policy := c.APIKeyDisposition
+		policy.AccountIDs = slices.Clone(policy.AccountIDs)
+		policy.GroupIDs = slices.Clone(policy.GroupIDs)
+		input.InitialAPIKeyDisposition = &policy
+	}
+	if c.AutoProxyEnabled {
+		input.InitialProxyIDs = slices.Clone(c.StaticProxyIDs)
+		// Discard imported routing: only the administrator-selected pool may own this exit.
+		input.ProxyID = nil
+		delete(input.Extra, "openai_proxy_mode")
+		delete(input.Extra, "openai_proxy_ids")
+		delete(input.Extra, ExcelBPSProxyModeKey)
+		delete(input.Extra, ExcelBPSProxyIDsKey)
+	}
+	input.initialAutoSchedule = c.importScheduling(input)
 	input.InitialQualityPlan = plan
 	applyOAuthInitialModels(input, c.ModelMappings, c.SelectedModels)
 	input.Priority = c.Priority
@@ -230,6 +301,8 @@ func (s *adminServiceImpl) ApplyOAuthAutoConfig(ctx context.Context, input *Crea
 	input.Extra["auto_config_initial_revision"] = c.Revision
 	input.Extra[AccountCostMultiplierExtraKey] = c.CostMultiplier
 	if input.Platform == PlatformOpenAI {
+		// Initial configuration owns the account limit, including explicit zero.
+		input.Extra["base_rpm"] = c.BaseRPM
 		input.Extra[OpenAITOTPRotateOn429ExtraKey] = c.OpenAITOTPRotateOn429
 		input.Extra[OpenAIDisableSchedulingOn429ExtraKey] = c.OpenAIDisableSchedulingOn429
 		input.Extra[OpenAIDisableSchedulingOn4297dThresholdExtraKey] = c.OpenAIDisableSchedulingOn4297dThresholdPercent
@@ -249,6 +322,17 @@ func (s *AccountOpsService) SaveOAuthAutoConfig(ctx context.Context, c OAuthAuto
 	}
 	if err := ValidateOAuthAutoConfig(c); err != nil {
 		return c, err
+	}
+	if c.AutoProxyEnabled {
+		validator, ok := s.accounts.(interface {
+			ValidateInitialStaticProxyPool(context.Context, []int64) error
+		})
+		if !ok {
+			return c, errors.New("static proxy pool validation unavailable")
+		}
+		if err := validator.ValidateInitialStaticProxyPool(ctx, c.StaticProxyIDs); err != nil {
+			return c, infraerrors.BadRequest("OAUTH_INITIAL_PROXY_POOL_INVALID", err.Error())
+		}
 	}
 	if err := s.validateOpenAIAPIKeyFallbackAccounts(ctx, c.OpenAIAPIKeyFallback); err != nil {
 		return c, err
@@ -274,6 +358,9 @@ func (s *AccountOpsService) SaveOAuthAutoConfig(ctx context.Context, c OAuthAuto
 		return c, err
 	}
 
+	if err := s.validateOAuthAPIKeyDisposition(ctx, c); err != nil {
+		return c, err
+	}
 	if c.Enabled {
 		for _, id := range c.GroupIDs {
 			g, err := s.autoGroups.GetByID(ctx, id)
@@ -401,10 +488,12 @@ func (s *AccountOpsService) validateModelBillingGroupSelections(ctx context.Cont
 }
 
 type AccountConcurrencyResult struct {
-	Reset     bool
-	AccountID int64
-	StartedAt time.Time
-	Success   bool
+	// Transport failures interrupt the success streak but do not prove capacity exhaustion.
+	FailureCategory string
+	Reset           bool
+	AccountID       int64
+	StartedAt       time.Time
+	Success         bool
 }
 type AccountConcurrencyRepository interface {
 	RecordConcurrencyResult(context.Context, AccountConcurrencyResult, OAuthAutoConfig) error
@@ -443,7 +532,9 @@ func AdvanceConcurrency(state AutoConfigConcurrencyState, current int, c OAuthAu
 	if !result.Success {
 		state.Successes = 0
 		state.LastFailureAt = &now
-		state.PausedUntil = now.Add(time.Duration(c.CooldownSeconds) * time.Second)
+		if result.FailureCategory != "transport_error" {
+			state.PausedUntil = now.Add(time.Duration(c.CooldownSeconds) * time.Second)
+		}
 		return state, current
 	}
 	if current <= 0 || current >= maximum || result.StartedAt.Before(state.PausedUntil) {

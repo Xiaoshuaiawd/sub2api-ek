@@ -73,6 +73,20 @@ func (_c *APIKeyCreate) SetUserID(v int64) *APIKeyCreate {
 	return _c
 }
 
+// SetTeamID sets the "team_id" field.
+func (_c *APIKeyCreate) SetTeamID(v int64) *APIKeyCreate {
+	_c.mutation.SetTeamID(v)
+	return _c
+}
+
+// SetNillableTeamID sets the "team_id" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableTeamID(v *int64) *APIKeyCreate {
+	if v != nil {
+		_c.SetTeamID(*v)
+	}
+	return _c
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_c *APIKeyCreate) SetConcurrencyLimit(v int) *APIKeyCreate {
 	_c.mutation.SetConcurrencyLimit(v)
@@ -157,6 +171,20 @@ func (_c *APIKeyCreate) SetAllowLongContext(v bool) *APIKeyCreate {
 func (_c *APIKeyCreate) SetNillableAllowLongContext(v *bool) *APIKeyCreate {
 	if v != nil {
 		_c.SetAllowLongContext(*v)
+	}
+	return _c
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (_c *APIKeyCreate) SetContextTokenLimit(v int) *APIKeyCreate {
+	_c.mutation.SetContextTokenLimit(v)
+	return _c
+}
+
+// SetNillableContextTokenLimit sets the "context_token_limit" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableContextTokenLimit(v *int) *APIKeyCreate {
+	if v != nil {
+		_c.SetContextTokenLimit(*v)
 	}
 	return _c
 }
@@ -451,6 +479,10 @@ func (_c *APIKeyCreate) defaults() error {
 		v := apikey.DefaultAllowLongContext
 		_c.mutation.SetAllowLongContext(v)
 	}
+	if _, ok := _c.mutation.ContextTokenLimit(); !ok {
+		v := apikey.DefaultContextTokenLimit
+		_c.mutation.SetContextTokenLimit(v)
+	}
 	if _, ok := _c.mutation.Quota(); !ok {
 		v := apikey.DefaultQuota
 		_c.mutation.SetQuota(v)
@@ -543,6 +575,14 @@ func (_c *APIKeyCreate) check() error {
 	if _, ok := _c.mutation.AllowLongContext(); !ok {
 		return &ValidationError{Name: "allow_long_context", err: errors.New(`ent: missing required field "APIKey.allow_long_context"`)}
 	}
+	if _, ok := _c.mutation.ContextTokenLimit(); !ok {
+		return &ValidationError{Name: "context_token_limit", err: errors.New(`ent: missing required field "APIKey.context_token_limit"`)}
+	}
+	if v, ok := _c.mutation.ContextTokenLimit(); ok {
+		if err := apikey.ContextTokenLimitValidator(v); err != nil {
+			return &ValidationError{Name: "context_token_limit", err: fmt.Errorf(`ent: validator failed for field "APIKey.context_token_limit": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.Quota(); !ok {
 		return &ValidationError{Name: "quota", err: errors.New(`ent: missing required field "APIKey.quota"`)}
 	}
@@ -609,6 +649,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
 		_node.DeletedAt = &value
 	}
+	if value, ok := _c.mutation.TeamID(); ok {
+		_spec.SetField(apikey.FieldTeamID, field.TypeInt64, value)
+		_node.TeamID = &value
+	}
 	if value, ok := _c.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(apikey.FieldConcurrencyLimit, field.TypeInt, value)
 		_node.ConcurrencyLimit = value
@@ -636,6 +680,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AllowLongContext(); ok {
 		_spec.SetField(apikey.FieldAllowLongContext, field.TypeBool, value)
 		_node.AllowLongContext = value
+	}
+	if value, ok := _c.mutation.ContextTokenLimit(); ok {
+		_spec.SetField(apikey.FieldContextTokenLimit, field.TypeInt, value)
+		_node.ContextTokenLimit = value
 	}
 	if value, ok := _c.mutation.LastUsedAt(); ok {
 		_spec.SetField(apikey.FieldLastUsedAt, field.TypeTime, value)
@@ -841,6 +889,30 @@ func (u *APIKeyUpsert) UpdateUserID() *APIKeyUpsert {
 	return u
 }
 
+// SetTeamID sets the "team_id" field.
+func (u *APIKeyUpsert) SetTeamID(v int64) *APIKeyUpsert {
+	u.Set(apikey.FieldTeamID, v)
+	return u
+}
+
+// UpdateTeamID sets the "team_id" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdateTeamID() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldTeamID)
+	return u
+}
+
+// AddTeamID adds v to the "team_id" field.
+func (u *APIKeyUpsert) AddTeamID(v int64) *APIKeyUpsert {
+	u.Add(apikey.FieldTeamID, v)
+	return u
+}
+
+// ClearTeamID clears the value of the "team_id" field.
+func (u *APIKeyUpsert) ClearTeamID() *APIKeyUpsert {
+	u.SetNull(apikey.FieldTeamID)
+	return u
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (u *APIKeyUpsert) SetConcurrencyLimit(v int) *APIKeyUpsert {
 	u.Set(apikey.FieldConcurrencyLimit, v)
@@ -946,6 +1018,24 @@ func (u *APIKeyUpsert) SetAllowLongContext(v bool) *APIKeyUpsert {
 // UpdateAllowLongContext sets the "allow_long_context" field to the value that was provided on create.
 func (u *APIKeyUpsert) UpdateAllowLongContext() *APIKeyUpsert {
 	u.SetExcluded(apikey.FieldAllowLongContext)
+	return u
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (u *APIKeyUpsert) SetContextTokenLimit(v int) *APIKeyUpsert {
+	u.Set(apikey.FieldContextTokenLimit, v)
+	return u
+}
+
+// UpdateContextTokenLimit sets the "context_token_limit" field to the value that was provided on create.
+func (u *APIKeyUpsert) UpdateContextTokenLimit() *APIKeyUpsert {
+	u.SetExcluded(apikey.FieldContextTokenLimit)
+	return u
+}
+
+// AddContextTokenLimit adds v to the "context_token_limit" field.
+func (u *APIKeyUpsert) AddContextTokenLimit(v int) *APIKeyUpsert {
+	u.Add(apikey.FieldContextTokenLimit, v)
 	return u
 }
 
@@ -1313,6 +1403,34 @@ func (u *APIKeyUpsertOne) UpdateUserID() *APIKeyUpsertOne {
 	})
 }
 
+// SetTeamID sets the "team_id" field.
+func (u *APIKeyUpsertOne) SetTeamID(v int64) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetTeamID(v)
+	})
+}
+
+// AddTeamID adds v to the "team_id" field.
+func (u *APIKeyUpsertOne) AddTeamID(v int64) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.AddTeamID(v)
+	})
+}
+
+// UpdateTeamID sets the "team_id" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdateTeamID() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateTeamID()
+	})
+}
+
+// ClearTeamID clears the value of the "team_id" field.
+func (u *APIKeyUpsertOne) ClearTeamID() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearTeamID()
+	})
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (u *APIKeyUpsertOne) SetConcurrencyLimit(v int) *APIKeyUpsertOne {
 	return u.Update(func(s *APIKeyUpsert) {
@@ -1436,6 +1554,27 @@ func (u *APIKeyUpsertOne) SetAllowLongContext(v bool) *APIKeyUpsertOne {
 func (u *APIKeyUpsertOne) UpdateAllowLongContext() *APIKeyUpsertOne {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.UpdateAllowLongContext()
+	})
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (u *APIKeyUpsertOne) SetContextTokenLimit(v int) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetContextTokenLimit(v)
+	})
+}
+
+// AddContextTokenLimit adds v to the "context_token_limit" field.
+func (u *APIKeyUpsertOne) AddContextTokenLimit(v int) *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.AddContextTokenLimit(v)
+	})
+}
+
+// UpdateContextTokenLimit sets the "context_token_limit" field to the value that was provided on create.
+func (u *APIKeyUpsertOne) UpdateContextTokenLimit() *APIKeyUpsertOne {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateContextTokenLimit()
 	})
 }
 
@@ -2014,6 +2153,34 @@ func (u *APIKeyUpsertBulk) UpdateUserID() *APIKeyUpsertBulk {
 	})
 }
 
+// SetTeamID sets the "team_id" field.
+func (u *APIKeyUpsertBulk) SetTeamID(v int64) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetTeamID(v)
+	})
+}
+
+// AddTeamID adds v to the "team_id" field.
+func (u *APIKeyUpsertBulk) AddTeamID(v int64) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.AddTeamID(v)
+	})
+}
+
+// UpdateTeamID sets the "team_id" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdateTeamID() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateTeamID()
+	})
+}
+
+// ClearTeamID clears the value of the "team_id" field.
+func (u *APIKeyUpsertBulk) ClearTeamID() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.ClearTeamID()
+	})
+}
+
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (u *APIKeyUpsertBulk) SetConcurrencyLimit(v int) *APIKeyUpsertBulk {
 	return u.Update(func(s *APIKeyUpsert) {
@@ -2137,6 +2304,27 @@ func (u *APIKeyUpsertBulk) SetAllowLongContext(v bool) *APIKeyUpsertBulk {
 func (u *APIKeyUpsertBulk) UpdateAllowLongContext() *APIKeyUpsertBulk {
 	return u.Update(func(s *APIKeyUpsert) {
 		s.UpdateAllowLongContext()
+	})
+}
+
+// SetContextTokenLimit sets the "context_token_limit" field.
+func (u *APIKeyUpsertBulk) SetContextTokenLimit(v int) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.SetContextTokenLimit(v)
+	})
+}
+
+// AddContextTokenLimit adds v to the "context_token_limit" field.
+func (u *APIKeyUpsertBulk) AddContextTokenLimit(v int) *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.AddContextTokenLimit(v)
+	})
+}
+
+// UpdateContextTokenLimit sets the "context_token_limit" field to the value that was provided on create.
+func (u *APIKeyUpsertBulk) UpdateContextTokenLimit() *APIKeyUpsertBulk {
+	return u.Update(func(s *APIKeyUpsert) {
+		s.UpdateContextTokenLimit()
 	})
 }
 

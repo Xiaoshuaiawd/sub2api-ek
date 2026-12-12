@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
+import { createPinia } from 'pinia'
 import { config, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import SecurityAuditNav from '@/components/admin/security/SecurityAuditNav.vue'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 
 import RiskControlView from '../RiskControlView.vue'
-import type { ContentModerationAPIKeyStatus, ContentModerationConfig, UpdateContentModerationConfig } from '@/api/admin/riskControl'
+import type { ContentModerationAPIKeyStatus, ContentModerationConfig, ContentModerationLog, UpdateContentModerationConfig } from '@/api/admin/riskControl'
 
 const {
   getConfig,
   updateConfig,
+  searchAccounts,
   getStatus,
   listLogs,
   getGroups,
+  listAccounts,
   getProxies,
   testAPIKeys,
   showError,
@@ -21,9 +24,11 @@ const {
 } = vi.hoisted(() => ({
   getConfig: vi.fn(),
   updateConfig: vi.fn(),
+  searchAccounts: vi.fn(),
   getStatus: vi.fn(),
   listLogs: vi.fn(),
   getGroups: vi.fn(),
+  listAccounts: vi.fn(),
   getProxies: vi.fn(),
   testAPIKeys: vi.fn(),
   showError: vi.fn(),
@@ -33,9 +38,11 @@ const {
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
+    accounts: { list: listAccounts },
     riskControl: {
       getConfig,
       updateConfig,
+      searchAccounts,
       getStatus,
       listLogs,
       testAPIKeys,
@@ -59,6 +66,7 @@ vi.mock('@/api/admin/riskControl', () => ({
   manageModerationUser: vi.fn(),
 }))
 config.global.stubs.RouterLink = RouterLinkStub
+config.global.plugins = [...(config.global.plugins ?? []), createPinia()]
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
@@ -99,6 +107,8 @@ const baseConfig = (): ContentModerationConfig => ({
   api_key_statuses: [],
   timeout_ms: 3000,
   sample_rate: 100,
+  excluded_account_ids: [],
+  excluded_accounts: [],
   all_groups: true,
   group_ids: [],
   record_non_hits: false,
@@ -209,6 +219,7 @@ describe('admin RiskControlView', () => {
     listModerationUsers.mockResolvedValue({ items: [], total: 0 })
     getConfig.mockReset()
     updateConfig.mockReset()
+    searchAccounts.mockReset()
     getStatus.mockReset()
     listLogs.mockReset()
     getGroups.mockReset()
@@ -368,6 +379,27 @@ describe('admin RiskControlView', () => {
     expect(keyPanel().text()).not.toContain(profiles[otherEngine].api_key_statuses[0].masked)
     expect(updateConfig).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('renders image safety rejections as log-only hits, not audit errors', async () => {
+    const row: ContentModerationLog = {
+      engine_meta: null, id: 1, request_id: 'req-1', user_id: 100, user_email: 'u@example.com',
+      api_key_id: 9, api_key_name: 'key', group_id: 7, group_name: 'img', endpoint: '/v1/images/generations',
+      provider: 'openai', model: 'gpt-image-2', mode: 'risk_control_log_only', action: 'image_safety', flagged: true,
+      highest_category: 'image_safety', highest_score: 1, matched_keyword: '', category_scores: {}, threshold_snapshot: {},
+      input_excerpt: 'draw something', upstream_latency_ms: null,
+      error: 'upstream_status=400\nYour request was rejected by the safety system.',
+      violation_count: 0, auto_banned: false, email_sent: false, user_status: 'active', queue_delay_ms: null,
+      created_at: '2026-11-27T00:00:00Z',
+    }
+    listLogs.mockResolvedValue({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    await flushPromises()
+
+    const badge = wrapper.findAll('span.rounded-md').find((el) => el.text() === 'admin.riskControl.action.imageSafety')
+    expect(badge).toBeDefined()
+    expect(badge!.classes()).toContain('bg-pink-100')
+    expect(badge!.classes()).not.toContain('bg-amber-100')
   })
 
   it('shows an empty key panel for an unconfigured draft engine', async () => {
@@ -695,6 +727,77 @@ describe('admin RiskControlView', () => {
       'overflow-y-auto',
     ]))
   })
+
+  it('loads and saves excluded_account_ids under scope settings', async () => {
+    getConfig.mockResolvedValue({
+      ...baseConfig(),
+      all_groups: false,
+      group_ids: [1, 2],
+      excluded_account_ids: [101],
+      excluded_accounts: [
+        { id: 101, name: 'Anthropic-OAuth-1', platform: 'anthropic', type: 'oauth' },
+      ],
+    })
+    searchAccounts.mockResolvedValue([
+      { id: 101, name: 'Anthropic-OAuth-1', platform: 'anthropic', type: 'oauth' },
+      { id: 202, name: 'OpenAI-APIKey-2', platform: 'openai', type: 'apikey' },
+    ])
+    updateConfig.mockImplementation(async (payload: UpdateContentModerationConfig) => ({
+      ...baseConfig(),
+      all_groups: payload.all_groups ?? false,
+      group_ids: payload.group_ids ?? [],
+      excluded_account_ids: payload.excluded_account_ids ?? [],
+      excluded_accounts: [
+        { id: 101, name: 'Anthropic-OAuth-1', platform: 'anthropic', type: 'oauth' },
+        { id: 202, name: 'OpenAI-APIKey-2', platform: 'openai', type: 'apikey' },
+      ],
+    }))
+
+    const wrapper = mount(RiskControlView, {
+      global: {
+        stubs: {
+          AppLayout: AppLayoutStub,
+          BaseDialog: BaseDialogStub,
+          Icon: true,
+          Select: true,
+          Toggle: true,
+          Pagination: true,
+          ModelWhitelistSelector: ModelWhitelistSelectorStub,
+          ProxySelector: true,
+        },
+      },
+    })
+
+    await flushPromises()
+    expect(wrapper.get('[data-test="excluded-accounts-overview"]').text()).toContain('Anthropic-OAuth-1')
+
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click')
+
+    const searchInput = wrapper.get('[data-test="excluded-account-search"]')
+    await searchInput.trigger('focus')
+    await flushPromises()
+
+    expect(searchAccounts).toHaveBeenCalledWith({
+      search: undefined,
+      all_groups: false,
+      group_ids: [1, 2],
+      limit: 20,
+    })
+
+    await wrapper.get('[data-test="excluded-account-option-202"]').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click')
+    await flushPromises()
+
+    expect(updateConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        all_groups: false,
+        group_ids: [1, 2],
+        excluded_account_ids: [101, 202],
+      })
+    )
+    wrapper.unmount()
+  })
 })
 
 describe('TypeSafe optional category contract', () => {
@@ -805,4 +908,73 @@ describe('TypeSafe optional category contract', () => {
     expect(wrapper.get('[data-test="audit-score-control_bypass"]').text()).toContain('admin.riskControl.categoryDisabled')
     wrapper.unmount()
   })
+})
+
+
+describe('RiskControlView upstream scope parent integration', () => {
+  it('saves the full hidden selection, reloads persisted values, and discards cancelled edits', async () => {
+    getConfig.mockReset(); updateConfig.mockReset(); listAccounts.mockReset(); showError.mockReset()
+    let stored = { ...baseConfig(), upstream_account_scope: 'selected' as const, upstream_account_ids: [999, 121] }
+    getConfig.mockImplementation(async () => structuredClone(stored))
+    getStatus.mockResolvedValue(runtimeStatus())
+    getGroups.mockResolvedValue([{ id: 4301, name: 'Demo', platform: 'openai' }])
+    getProxies.mockResolvedValue([])
+    listLogs.mockResolvedValue({ items: [], total: 0, page: 1, pages: 1 })
+    listAccounts.mockResolvedValue({ items: [{ id: 1, name: 'One', platform: 'openai', type: 'oauth', moderation_scope_eligible: true }], page: 1, pages: 3, total: 125 })
+    updateConfig.mockImplementation(async payload => { stored = { ...stored, ...JSON.parse(JSON.stringify(payload)) }; return structuredClone(stored) })
+    const create = () => mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    let wrapper = create(); await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click'); await flushPromises()
+    await wrapper.get('[data-testid="quality-select-page"]').trigger('click')
+    await wrapper.get('#moderation-upstream-search').setValue('#125'); await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ search: '#125' })
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click'); await flushPromises()
+    expect(showError).not.toHaveBeenCalled()
+    expect(stored.upstream_account_scope).toBe('selected')
+    expect(stored.upstream_account_ids).toEqual([999, 121, 1])
+    wrapper.unmount(); wrapper = create(); await flushPromises()
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click'); await flushPromises()
+    expect((wrapper.get('[data-account-id="1"] input').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('[data-testid="quality-clear-selection"]').trigger('click')
+    await findButtonByText(wrapper, 'common.cancel').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click')
+    await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click'); await flushPromises()
+    expect((wrapper.get('[data-account-id="1"] input').element as HTMLInputElement).checked).toBe(true)
+    expect(stored.upstream_account_ids).toEqual([999, 121, 1])
+    wrapper.unmount()
+  })
+  it('locks save during batch and locks edits and close during PUT, then preserves draft after rejection', async () => {
+    getConfig.mockReset(); updateConfig.mockReset(); listAccounts.mockReset(); showError.mockReset()
+    getConfig.mockResolvedValue({ ...baseConfig(), upstream_account_scope: 'selected', upstream_account_ids: [999] })
+    getStatus.mockResolvedValue(runtimeStatus()); getGroups.mockResolvedValue([]); getProxies.mockResolvedValue([])
+    listLogs.mockResolvedValue({ items: [], total: 0, page: 1, pages: 1 })
+    const result = { items: [{ id: 1, name: 'Fixture', platform: 'openai', type: 'oauth', moderation_scope_eligible: true }], page: 1, pages: 1, total: 1 }
+    listAccounts.mockResolvedValue(result)
+    const wrapper = mount(RiskControlView, { global: { stubs: { AppLayout: AppLayoutStub, BaseDialog: BaseDialogStub, Icon: true, Select: true, Toggle: true, Pagination: true, ModelWhitelistSelector: ModelWhitelistSelectorStub, ProxySelector: true } } })
+    await flushPromises(); await findButtonByText(wrapper, 'admin.riskControl.openSettings').trigger('click'); await findButtonByText(wrapper, 'admin.riskControl.tabs.scope').trigger('click'); await flushPromises()
+    let releaseBatch!: (value: typeof result) => void
+    listAccounts.mockImplementationOnce(() => new Promise(resolve => { releaseBatch = resolve }))
+    await wrapper.get('[data-testid="quality-select-all"]').trigger('click')
+    expect(findButtonByText(wrapper, 'admin.riskControl.saveConfig').attributes('disabled')).toBeDefined()
+    releaseBatch(result); await flushPromises()
+    let rejectSave!: (error: Error) => void
+    updateConfig.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid="moderation-upstream-selector"]').attributes('disabled')).toBeDefined()
+    expect(findButtonByText(wrapper, 'common.cancel').attributes('disabled')).toBeDefined()
+    wrapper.findComponent(BaseDialogStub).vm.$emit('close'); await flushPromises()
+    expect(wrapper.find('[data-testid="moderation-upstream-selector"]').exists()).toBe(true)
+    expect(updateConfig.mock.lastCall?.[0].upstream_account_ids).toEqual([999, 1])
+    rejectSave(new Error('fixture rejected')); await flushPromises()
+    expect(wrapper.get('[data-testid="moderation-upstream-selector"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-testid="moderation-remove-999"]').exists()).toBe(true)
+    updateConfig.mockImplementation(async payload => ({ ...baseConfig(), ...JSON.parse(JSON.stringify(payload)) }))
+    await findButtonByText(wrapper, 'admin.riskControl.saveConfig').trigger('click'); await flushPromises()
+    expect(updateConfig.mock.lastCall?.[0].upstream_account_ids).toEqual([999, 1])
+    expect(wrapper.find('[data-testid="moderation-upstream-selector"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
 })

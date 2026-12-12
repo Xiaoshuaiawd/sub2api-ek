@@ -238,7 +238,10 @@ func (s *UserSubscription) CheckDailyLimit(group *Group, additionalCost float64)
 	if limit == nil {
 		return true
 	}
-	return s.DailyUsageUSD+additionalCost <= *limit
+	if additionalCost <= 0 {
+		return s.DailyUsageUSD < *group.DailyLimitUSD
+	}
+	return s.DailyUsageUSD+additionalCost <= *group.DailyLimitUSD
 }
 
 func (s *UserSubscription) CheckWeeklyLimit(group *Group, additionalCost float64) bool {
@@ -246,7 +249,10 @@ func (s *UserSubscription) CheckWeeklyLimit(group *Group, additionalCost float64
 	if limit == nil {
 		return true
 	}
-	return s.WeeklyUsageUSD+additionalCost <= *limit
+	if additionalCost <= 0 {
+		return s.WeeklyUsageUSD < *group.WeeklyLimitUSD
+	}
+	return s.WeeklyUsageUSD+additionalCost <= *group.WeeklyLimitUSD
 }
 
 func (s *UserSubscription) CheckMonthlyLimit(group *Group, additionalCost float64) bool {
@@ -254,7 +260,10 @@ func (s *UserSubscription) CheckMonthlyLimit(group *Group, additionalCost float6
 	if limit == nil {
 		return true
 	}
-	return s.MonthlyUsageUSD+additionalCost <= *limit
+	if additionalCost <= 0 {
+		return s.MonthlyUsageUSD < *group.MonthlyLimitUSD
+	}
+	return s.MonthlyUsageUSD+additionalCost <= *group.MonthlyLimitUSD
 }
 
 func (s *UserSubscription) CheckAllLimits(group *Group, additionalCost float64) (daily, weekly, monthly bool) {

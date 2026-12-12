@@ -79,6 +79,28 @@ type OpenAIRateLimit struct {
 	SecondaryWindow *OpenAIRateLimitWindow `json:"secondary_window,omitempty"`
 }
 
+func (r *OpenAIRateLimit) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Allowed      bool            `json:"allowed"`
+		LimitReached bool            `json:"limit_reached"`
+		Primary      json.RawMessage `json:"primary_window"`
+		Secondary    json.RawMessage `json:"secondary_window"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*r = OpenAIRateLimit{Allowed: raw.Allowed, LimitReached: raw.LimitReached}
+	// One malformed slot is unavailable display data, not a reason to lose
+	// another slot. Scheduling validates the original raw fields separately.
+	if err := json.Unmarshal(raw.Primary, &r.PrimaryWindow); err != nil {
+		r.PrimaryWindow = nil
+	}
+	if err := json.Unmarshal(raw.Secondary, &r.SecondaryWindow); err != nil {
+		r.SecondaryWindow = nil
+	}
+	return nil
+}
+
 // OpenAIAdditionalRateLimit describes a per-feature rate limit (e.g. Codex Spark).
 type OpenAIAdditionalRateLimit struct {
 	LimitName      string           `json:"limit_name"`
@@ -221,7 +243,6 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 		resp, err := client.R().
 			SetContext(callCtx).
 			SetHeaders(quotaHeaders).
-			SetSuccessResult(&payload).
 			Get(chatGPTUsageURL)
 		if err != nil {
 			return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_QUOTA_REQUEST_FAILED", "upstream request failed: %v", err)
@@ -243,6 +264,9 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 			slog.Warn("openai_quota_query_failed", "account_id", accountID, "status", status, "body", body)
 			return nil, infraerrors.Newf(mapUpstreamStatus(status), "OPENAI_QUOTA_UPSTREAM_ERROR", "upstream returned %d: %s", status, body)
 		}
+		// Decode display data independently: its unrelated malformed fields
+		// must not prevent raw weekly evidence/invalidation from being stored.
+		decodeErr := json.Unmarshal(resp.Bytes(), &payload)
 		payload.schedulingObserved = true
 		payload.UsageCachePersisted = false
 		// A failed row read cannot safely choose global vs Spark windows.
@@ -254,6 +278,14 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 			// Order by request observation, so a slow earlier query cannot undo
 			// a later response/header snapshot. Resets use response receipt time.
 			updates["codex_usage_updated_at"] = queryStartedAt.UTC().Format(time.RFC3339Nano)
+			if evidence, ok := updates[openAI429WeeklyEvidenceKey].(map[string]any); ok {
+				// Bind the proof to the same ordering version as its atomic field.
+				// Absolute resets above still use response receipt time.
+				evidence["observed_at"] = updates["codex_usage_updated_at"]
+			}
+			if _, invalid := updates[openAI429WeeklyInvalidAtKey]; invalid {
+				updates[openAI429WeeklyInvalidAtKey] = updates["codex_usage_updated_at"]
+			}
 			payload.schedulingUpdates = updates
 			written, writeErr := persistCodexUsageUpdates(callCtx, s.accountRepo, accountID, updates)
 			payload.UsageCachePersisted = written && writeErr == nil
@@ -264,6 +296,9 @@ func (s *OpenAIQuotaService) QueryUsage(ctx context.Context, accountID int64) (*
 				// observed generation; nonzero/partial data never clears a 429.
 				recoverOpenAIQuotaRateLimit(callCtx, s.accountRepo, observed, openAIQuotaRecoveryUsageUpdates(resp.Bytes(), time.Now()))
 			}
+		}
+		if decodeErr != nil {
+			return nil, infraerrors.New(http.StatusBadGateway, "OPENAI_QUOTA_RESPONSE_INVALID", "upstream quota response has invalid fields")
 		}
 		break
 	}
@@ -392,8 +427,10 @@ func (s *OpenAIQuotaService) queryResetCreditDetails(ctx context.Context, client
 }
 
 // ResetCredit consumes one rate_limit_reset_credit for the given OpenAI account.
-// The redeem_request_id is auto-generated (uuid-like) — upstream uses it for
-// idempotency. Returns the consumed credit metadata so the UI can refresh.
+// It targets the credit that expires first when the credit details name it,
+// and otherwise lets upstream choose. The redeem_request_id is auto-generated
+// (uuid-like) — upstream uses it for idempotency. Returns the consumed credit
+// metadata so the UI can refresh.
 func (s *OpenAIQuotaService) ResetCredit(ctx context.Context, accountID int64) (*OpenAIQuotaResetResult, error) {
 	redeemRequestID, err := generateRedeemRequestID()
 	if err != nil {
@@ -445,6 +482,10 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 	callCtx, cancel := context.WithTimeout(ctx, openaiQuotaUpstreamTimeout)
 	defer cancel()
 	agentIdentity := s.isAgentIdentityAccount(ctx, accountID)
+	if !targeted {
+		// A manual reset spends the credit that expires first, like the automatic reset.
+		creditID = earliestOpenAIResetCreditID(s.queryResetCreditDetails(callCtx, client, accessToken, chatGPTAccountID, fedRAMP, accountID))
+	}
 
 	var payload OpenAIQuotaResetResult
 	for recovered := false; ; {
@@ -454,7 +495,7 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		}
 		headers["content-type"] = "application/json"
 		body := map[string]string{"redeem_request_id": redeemRequestID}
-		if targeted {
+		if creditID != "" {
 			body["credit_id"] = creditID
 		}
 		resp, err := client.R().
@@ -527,6 +568,11 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 		account = resolved
 	}
 
+	var requiredProxy bool
+	proxyURL, requiredProxy, err = requiredOAuthMaintenanceProxy(ctx, account, s.proxyRepo)
+	if err != nil {
+		return "", "", "", false, err
+	}
 	chatGPTAccountID = strings.TrimSpace(account.GetCredential("chatgpt_account_id"))
 	if chatGPTAccountID == "" {
 		// Fall back to organization_id — some legacy accounts only persisted poid.
@@ -534,6 +580,16 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 	}
 	if chatGPTAccountID == "" {
 		return "", "", "", false, infraerrors.New(http.StatusBadRequest, "OPENAI_QUOTA_MISSING_ACCOUNT_ID", "chatgpt_account_id is missing; please re-authorize this account")
+	}
+
+	requestProxy := account.OpenAIRequestProxyEnabled()
+	if requestProxy && !requiredProxy {
+		// Validate the saved group before token maintenance can issue network
+		// requests. Request mode must never use the legacy single/direct exit.
+		proxyURL, err = resolveOpenAIMaintenanceProxy(ctx, account, s.proxyRepo)
+		if err != nil {
+			return "", "", "", false, err
+		}
 	}
 
 	if !account.IsOpenAIAgentIdentity() {
@@ -555,7 +611,15 @@ func (s *OpenAIQuotaService) prepareUpstreamCall(ctx context.Context, accountID 
 	// instead of round-tripping the DB again. Fall back to proxyRepo only
 	// when Proxy isn't pre-populated (defensive — e.g. callers that built
 	// the Account by hand).
-	if account.ProxyID != nil {
+	if requiredProxy {
+		// Use the current persisted binding checked before token maintenance.
+	} else if account.RequireInitialProxy() {
+		var proxyErr error
+		proxyURL, proxyErr = resolveInitialProxy(ctx, account, s.proxyRepo)
+		if proxyErr != nil {
+			return "", "", "", false, proxyErr
+		}
+	} else if !requestProxy && account.ProxyID != nil {
 		switch {
 		case account.Proxy != nil:
 			proxyURL = account.Proxy.URL()

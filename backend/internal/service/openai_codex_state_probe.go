@@ -136,6 +136,23 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		return result
 	}
 
+	proxy := openAIAccountProxyURL(account)
+	boundProxy, required, err := requiredOAuthMaintenanceProxy(ctx, account, s.proxyRepo)
+	if err == nil && !required && account.RequireInitialProxy() {
+		// Repositories without the live policy resolver must still validate the
+		// permanent binding instead of trusting an optional proxy snapshot.
+		required = true
+		boundProxy, err = resolveInitialProxy(ctx, account, s.proxyRepo)
+	}
+	if err != nil || (required && strings.TrimSpace(boundProxy) == "") {
+		result.fail(OpenAICodexStateFailureAccountError, "账号绑定代理不可用，无法发起探针", "")
+		return result
+	}
+	if required {
+		// Pin both shots to the validated binding; do not borrow a harvest exit.
+		proxy = boundProxy
+	}
+
 	token, authMode, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，无法取得访问令牌", SanitizeUpstreamErrorMessage(truncateString(err.Error(), openAICodexStateProbeMaxDetailByte)))
@@ -149,8 +166,6 @@ func (s *OpenAIGatewayService) probeOpenAICodexState(ctx context.Context, accoun
 		result.fail(OpenAICodexStateFailureAccountError, "账号认证失败，访问令牌为空", "")
 		return result
 	}
-	proxy := openAIAccountProxyURL(account)
-
 	runOpenAICodexStateProbe(ctx, result, "", func(state, cookie string) (openAICodexStateShot, error) {
 		return s.fireOpenAICodexStateShot(ctx, account, token, upstreamModel, proxy, state, cookie)
 	})
@@ -309,6 +324,12 @@ func openAICodexStateProbeUnsupportedReason(account *Account, requestedModel str
 		return "测试数据账号不向上游发真实请求，探针不适用"
 	case account.IsOpenAIAgentIdentity():
 		return "Agent Identity 账号不使用门票，探针不适用"
+	// 托管授权连接的账号由网关在每次发送前挑选连接（prepareAuthConnection），
+	// 探针直接拿账号行取令牌会被 validateAuthConnectionPolicy 以 409
+	// OPENAI_CONNECTION_SELECTION_CHANGED 拒绝，请求根本发不出去。
+	// ignoreBPS 也绕不过这一步，所以无条件判为不适用。
+	case account.HasManagedOpenAIConnections() && account.AuthConnectionID == "":
+		return "该账号走托管授权连接，不经过门票，探针不适用"
 	case !ignoreBPS && account.IsExcelBPSEnabledForModel(requestedModel):
 		return "该账号的这个模型走 Excel/BPS 通道，不经过门票，探针不适用"
 	}
