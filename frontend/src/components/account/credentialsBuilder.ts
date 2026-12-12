@@ -654,6 +654,7 @@ export interface CNUsageCellAccount {
   platform: string
   type: string
   credentials?: Record<string, unknown>
+  credentials_status?: Record<string, boolean>
   extra?: Record<string, unknown>
 }
 

@@ -39,7 +39,7 @@ import AppHeader from './AppHeader.vue'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
-const { variant = 'default' } = defineProps<{ variant?: 'default' | 'dashboard' }>()
+defineProps<{ variant?: 'default' | 'dashboard' }>()
 const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 const isAdmin = computed(() => authStore.user?.role === 'admin')
 const fullWidth = ref(localStorage.getItem('workspace_full_width') === 'true')

@@ -70,8 +70,7 @@
                   'sidebar-link-active': isGroupActive(item) && !isGroupExpanded(item),
                   'sidebar-link-collapsed': sidebarCollapsed
                 }"
-                :aria-label="sidebarCollapsed ? item.label : undefined"
-                :data-tooltip="sidebarCollapsed ? item.label : undefined"
+                    :data-tooltip="sidebarCollapsed ? item.label : undefined"
                 @click="handleGroupClick(item)"
               >
                 <component :is="item.icon" class="h-5 w-5 flex-shrink-0" />
@@ -118,8 +117,7 @@
                 class="sidebar-link mb-1"
                 :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
                 :title="sidebarCollapsed ? item.label : undefined"
-                :aria-label="sidebarCollapsed ? item.label : undefined"
-                :data-tooltip="sidebarCollapsed ? item.label : undefined"
+                    :data-tooltip="sidebarCollapsed ? item.label : undefined"
                 :id="
                   item.path === '/admin/accounts'
                     ? 'sidebar-channel-manage'
@@ -170,7 +168,6 @@
             :to="item.path"
             class="sidebar-link mb-1"
             :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-            :aria-label="sidebarCollapsed ? item.label : undefined"
             :data-tooltip="sidebarCollapsed ? item.label : undefined"
             :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
             @click="handleMenuItemClick(item.path)"
@@ -198,7 +195,6 @@
             :key="item.path"
             :to="item.path"
             :aria-current="isActive(item.path) ? 'page' : undefined"
-            :aria-label="sidebarCollapsed ? item.label : undefined"
             class="sidebar-link mb-1"
             :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
             :aria-label="sidebarCollapsed ? item.label : undefined"

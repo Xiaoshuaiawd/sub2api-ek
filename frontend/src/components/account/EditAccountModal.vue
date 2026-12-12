@@ -4403,16 +4403,6 @@ onMounted(() => {
   if (opencodeGoState.value && !opencodeGoState.value.snapshot) void loadOpenCodeGoUsage()
 })
 
-// Platform-specific hint for Base URL
-const baseUrlHint = computed(() => {
-  if (!editingAccount.value) return t('admin.accounts.baseUrlHint')
-  if (editingAccount.value.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
-  if (editingAccount.value.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
-  if (editingAccount.value.platform === 'grok') return ''
-  return t('admin.accounts.baseUrlHint')
-})
-
-
 const antigravityPresetMappings = computed(() => getPresetMappingsByPlatform('antigravity'))
 const bedrockPresets = computed(() => getPresetMappingsByPlatform('bedrock'))
 
@@ -4500,9 +4490,6 @@ const editAdaptiveBaseUrls = ref<Record<CnNativeApiProtocol, string>>({
 })
 const hasStoredBaseUrl = computed(() =>
   props.account?.credentials_status?.has_base_url ?? Boolean(props.account?.credentials?.base_url)
-)
-const hasStoredAdaptiveBaseUrls = computed(() =>
-  props.account?.credentials_status?.has_api_base_urls ?? Boolean(props.account?.credentials?.api_base_urls)
 )
 // 回填窗口标志：加载账号时不让模式/协议 watcher 把已脱敏的空输入框
 // 自动填入官方端点；主动切换后才展示可写入的预设。
@@ -5409,20 +5396,6 @@ const tempUnschedPresets = computed(() => [
 ])
 
 // Computed: default base URL based on platform
-const defaultBaseUrl = computed(() => {
-  if (editingAccount.value?.platform === 'openai') return 'https://api.openai.com'
-  if (editingAccount.value?.platform === 'gemini') return 'https://generativelanguage.googleapis.com'
-  if (editingAccount.value?.platform === 'grok') return 'https://api.x.ai/v1'
-  if (editingAccount.value?.platform === 'typesafe') return 'https://api.typesafe.ai'
-  // CN 供应商：按当前模式/协议回落到官方预设（清空输入框提交时使用），
-  // 不能落到 anthropic 默认值（会被当 CC base 拼出错误端点）。
-  if (editingAccount.value && isMultiProtocolApiKeyPlatform(editingAccount.value.platform)) {
-    return defaultCNBaseUrl(editingAccount.value.platform, currentOpenCodeOrCNMode(), editApiProtocol.value)
-  }
-  return 'https://api.anthropic.com'
-})
-
-
 const mixedChannelWarningMessageText = computed(() => {
   if (mixedChannelWarningDetails.value) {
     return t('admin.accounts.mixedChannelWarning', mixedChannelWarningDetails.value)
@@ -6949,8 +6922,7 @@ const handleSubmit = async () => {
     // For apikey type, handle credentials update
     if (editingAccount.value.type === 'apikey') {
       const currentCredentials = (editingAccount.value.credentials as Record<string, unknown>) || {}
-      const newBaseUrl = editBaseUrl.value.trim() || defaultBaseUrl.value
-      const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
+            const shouldApplyModelMapping = !isOpenAIModelRestrictionDisabled.value
 
       // API-key endpoints are redacted in responses. Send only replacements;
       // omitted base_url / api_base_urls keep the stored values on the server.

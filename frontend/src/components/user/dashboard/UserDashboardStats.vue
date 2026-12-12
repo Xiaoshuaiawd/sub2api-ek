@@ -135,7 +135,6 @@ const props = defineProps<{
   platformQuotas?: PlatformQuotaItem[] | null
 }>()
 const { t } = useI18n()
-const formatWhole = (value: number) => Math.round(value).toLocaleString()
 
 const PLATFORM_LABELS: Record<string, string> = {
   anthropic: 'Claude',
