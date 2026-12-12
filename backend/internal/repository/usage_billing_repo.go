@@ -335,19 +335,23 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 		}
 	}
 
-	if cmd.TeamID != nil {
-		if err := applyTeamBilling(ctx, tx, cmd, result); err != nil {
-			return err
-		}
-	} else if cmd.BalanceCost > 0 {
-		newBalance, sufficient, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
+	// Keep cache targets in the committed receipt. In a hybrid request the
+	// subscription may have rolled even if the wallet ultimately paid.
+	if selectedSubscriptionID != nil && (cmd.SubscriptionCost > 0 || result.SubscriptionWindowReset) {
+		groupIDs, err := usageBillingSubscriptionGroupIDs(ctx, tx, *selectedSubscriptionID)
 		if err != nil {
 			return err
 		}
 		result.SubscriptionCacheGroupIDs = groupIDs
 	}
 
-	if cmd.BalanceCost > 0 {
+	if cmd.TeamID != nil {
+		if err := applyTeamBilling(ctx, tx, cmd, result); err != nil {
+			return err
+		}
+	}
+
+	if cmd.BalanceCost > 0 && cmd.TeamID == nil {
 		if cmd.HybridGroupID > 0 {
 			// Quota-first admission can happen even with a negative wallet.
 			// The wallet fallback must be fully funded when the debit runs.

@@ -341,7 +341,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		view := newOpenAIRequestView(body)
 		SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
 		return s.forwardOpenAIPassthrough(ctx, c, account, body, body, view.Model, false,
-			extractOpenAIReasoningEffortFromBody(body, view.Model), view.Stream, startTime, firstNonEmpty(clientModel, view.Model))
+			extractOpenAIReasoningEffortFromBody(body, view.Model), view.Stream, startTime, view.Model)
 	}
 
 	normalizedBody, normalized, err := normalizeOpenAICodexCompactReasoningEffortForAccount(c, account, body)
@@ -467,9 +467,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	rememberOpenCodeInboundSessionFromView(c, requestView)
 	reqModel, reqStream, promptCacheKey := requestView.Model, requestView.Stream, requestView.PromptCacheKey
 	originalModel := reqModel
-	if clientModel != "" {
-		originalModel = clientModel
-	}
 
 	if account.Platform == PlatformGrok {
 		return s.forwardGrokResponsesWithResponseModel(ctx, c, account, body, reqModel, originalModel, reqStream, startTime)
@@ -532,9 +529,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			originalBody = normalizedReasoningBody
 			requestView = newOpenAIRequestView(normalizedReasoningBody)
 			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			if clientModel == "" {
-				originalModel = reqModel
-			}
+			originalModel = reqModel
 		}
 		sanitizedBody, changed, sanitizeErr := sanitizeOpenAIResponsesInputItemIDsWithInput(body, requestView.Input)
 		if sanitizeErr != nil {
@@ -545,9 +540,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			originalBody = sanitizedBody
 			requestView = newOpenAIRequestView(sanitizedBody)
 			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			if clientModel == "" {
-				originalModel = reqModel
-			}
+			originalModel = reqModel
 		}
 	}
 

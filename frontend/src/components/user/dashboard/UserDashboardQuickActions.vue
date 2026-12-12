@@ -40,5 +40,4 @@ onMounted(() => {
   .signal-actions-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; gap: 0 6px; }
   .signal-actions button { min-height: 44px; padding: 7px 4px; overflow-wrap: anywhere; }
 }
->>>>>>> production
 </style>

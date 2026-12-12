@@ -412,6 +412,17 @@ func revalidateUsageRecordsKey(ctx context.Context, keys *service.APIKeyService,
 	}
 	return fresh, nil
 }
+
+func isSubscriptionQuotaExhausted(err error) bool {
+	return errors.Is(err, service.ErrDailyLimitExceeded) ||
+		errors.Is(err, service.ErrWeeklyLimitExceeded) ||
+		errors.Is(err, service.ErrMonthlyLimitExceeded)
+}
+
+func hybridWalletGroupAllowed(apiKey *service.APIKey) bool {
+	return apiKey != nil && apiKey.Group != nil && apiKey.User != nil &&
+		apiKey.Group.AllowsBalanceFallback() &&
+		apiKey.User.CanBindGroup(apiKey.Group.ID, apiKey.Group.IsExclusive)
 }
 
 func apiKeyHeadersTooLarge(c *gin.Context) bool {

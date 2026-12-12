@@ -438,6 +438,8 @@ type InflightEstimateRequest struct {
 	AudioUnits float64
 	// Standalone DeepSeek tools have fixed billing models and whole-unit estimates.
 	DeepseekTool *DeepseekToolsUsage
+	// SubscriptionQuota uses the hybrid group's subscription multiplier.
+	SubscriptionQuota bool
 }
 
 // inflightEstimateDeps 两种网关 service 共用的估算依赖。
@@ -550,9 +552,6 @@ func (d inflightEstimateDeps) baseRate(ctx context.Context, apiKey *APIKey) floa
 	}
 	if apiKey != nil && apiKey.GroupID != nil && apiKey.Group != nil {
 		rate = apiKey.Group.RateMultiplier
-		if subscriptionQuota {
-			rate = apiKey.Group.SubscriptionBillingRateMultiplier()
-		}
 		if d.userGroupRate != nil && apiKey.User != nil {
 			rate = d.userGroupRate(ctx, apiKey.User.ID, *apiKey.GroupID, rate)
 		}

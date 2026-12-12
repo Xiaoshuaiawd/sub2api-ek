@@ -461,7 +461,6 @@ describe('GroupsView duplicate action', () => {
     expect(vi.mocked(adminAPI.groups.create).mock.lastCall![0].model_pricing).toEqual([
       expect.objectContaining({ platform: 'openai', models: ['shared'], per_request_price: 0.002 }),
     ])
->>>>>>> production
     wrapper.unmount()
   })
 

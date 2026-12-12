@@ -567,6 +567,14 @@ func finalizePostUsageBilling(ctx context.Context, p *postUsageBillingParams, de
 		if p.Cost.ActualCost > 0 && p.User != nil && p.APIKey != nil && p.APIKey.GroupID != nil {
 			deps.billingCacheService.QueueUpdateSubscriptionUsage(p.User.ID, *p.APIKey.GroupID, p.Cost.ActualCost)
 		}
+	}
+	windowReset := result != nil && result.SubscriptionWindowReset
+	if (windowReset || (p.IsSubscriptionBill && p.Cost.ActualCost > 0)) &&
+		p.User != nil && p.APIKey != nil && p.APIKey.GroupID != nil && deps.billingCacheService != nil {
+		groupIDs := []int64{*p.APIKey.GroupID}
+		if result != nil {
+			groupIDs = append(groupIDs, result.SubscriptionCacheGroupIDs...)
+		}
 		if p.Subscription != nil {
 			groupIDs = append(groupIDs, p.Subscription.AccessibleGroupIDs()...)
 		}

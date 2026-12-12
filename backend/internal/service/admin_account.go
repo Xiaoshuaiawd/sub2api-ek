@@ -947,7 +947,6 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
-	wasAPIKey := account.Type == AccountTypeAPIKey
 
 	if input.Name != "" {
 		account.Name = input.Name

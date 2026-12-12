@@ -79,7 +79,21 @@ func invalidateDurableUsageBilling(ctx context.Context, recovered *UsageBillingR
 	e := &recovered.Event
 	var err error
 	if cache != nil {
-		if e.Command.TeamID == nil && e.Command.BalanceCost > 0 {
+		balanceCharged := e.Command.BalanceCost > 0
+		subscriptionCharged := e.Command.SubscriptionCost > 0
+		keyRateCharged := e.Command.APIKeyRateLimitCost > 0
+		if e.Command.HybridGroupID > 0 {
+			// The staged command is the preflight quote on recovery. Use the
+			// committed source and receipts to replay the cache effects.
+			balanceCharged = recovered.Result.NewBalance != nil
+			subscriptionCharged = recovered.Result.BillingType == BillingTypeSubscription &&
+				recovered.Result.SubscriptionID != nil &&
+				(e.Command.SubscriptionCost > 0 || e.Command.HybridSubscriptionCostUSD > 0)
+			if e.Command.HybridSplitPricing {
+				keyRateCharged = e.Command.HybridAPIKeyRateLimit && (subscriptionCharged || balanceCharged)
+			}
+		}
+		if balanceCharged && e.Command.TeamID == nil {
 			err = errors.Join(err, cache.InvalidateUserBalance(ctx, e.Command.UserID))
 		}
 		if subscriptionCharged || recovered.Result.SubscriptionWindowReset {

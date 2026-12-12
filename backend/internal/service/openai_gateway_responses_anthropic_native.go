@@ -60,10 +60,6 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 	if strings.TrimSpace(originalModel) == "" {
 		return nil, rejectGatewayRequest(c, writeResponsesError, "model is required", fmt.Errorf("missing model in request"))
 	}
-	responseModel := originalModel
-	if len(responseModelOverride) > 0 && strings.TrimSpace(responseModelOverride[0]) != "" {
-		responseModel = strings.TrimSpace(responseModelOverride[0])
-	}
 	clientStream := responsesReq.Stream
 
 	// 3. Convert Responses → Anthropic

@@ -2510,13 +2510,14 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			imageCounter.AddSSEData(upstreamMessage)
 
 			if !clientDisconnected {
-			for _, control := range bufferedControlEvents {
+				for _, control := range bufferedControlEvents {
 					if err := writeClientMessage(control); err != nil {
 						return nil, wrapOpenAIWSIngressTurnError("write_client", err, true)
 					}
 					wroteDownstream = true
 				}
 				bufferedControlEvents = nil
+				mappedModelBytes := []byte(mappedModel)
 				if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && bytes.Contains(upstreamMessage, mappedModelBytes) {
 					upstreamMessage = replaceOpenAIWSMessageModel(upstreamMessage, mappedModel, originalModel)
 				}
