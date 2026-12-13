@@ -372,10 +372,11 @@ func (s *SubscriptionService) assignOrRenewPaidSubscription(
 	validityDays := normalizeAssignValidityDays(input.ValidityDays)
 	if existingSub != nil {
 		if mode == SubscriptionRenewalModeRestart {
-			err = s.restartExistingSubscriptionTerm(ctx, existingSub.ID, validityDays, input.Notes)
-		} else {
-			err = s.updateExistingSubscriptionTerm(ctx, existingSub.ID, validityDays, input.Notes, false)
+			// A paid restart is a new subscription period: keep the old row as
+			// history (soft-deleted) and create a fresh row with a clean quota.
+			return s.createRestartedSubscription(ctx, existingSub, input, deferCacheInvalidation)
 		}
+		err = s.updateExistingSubscriptionTerm(ctx, existingSub.ID, validityDays, input.Notes, false)
 		if err != nil {
 			return nil, false, err
 		}
@@ -400,6 +401,64 @@ func (s *SubscriptionService) assignOrRenewPaidSubscription(
 	}
 	s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
 	return sub, false, nil
+}
+
+// createRestartedSubscription closes the previous period and opens a new
+// subscription row for a paid restart. A restart must grant a fresh quota, not
+// silently keep the previous period's usage on the same row.
+func (s *SubscriptionService) createRestartedSubscription(ctx context.Context, previous *UserSubscription, input *AssignSubscriptionInput, deferCacheInvalidation bool) (*UserSubscription, bool, error) {
+	if previous == nil || input == nil {
+		return nil, false, ErrSubscriptionNilInput
+	}
+	targets := make(map[int64]struct{}, len(input.GroupIDs)+1)
+	if input.GroupID > 0 {
+		targets[input.GroupID] = struct{}{}
+	}
+	for _, id := range input.GroupIDs {
+		if id > 0 {
+			targets[id] = struct{}{}
+		}
+	}
+	subs, err := s.userSubRepo.ListByUserID(ctx, input.UserID)
+	if err != nil {
+		return nil, false, fmt.Errorf("list subscriptions for restart: %w", err)
+	}
+	for i := range subs {
+		candidate := &subs[i]
+		if candidate.DeletedAt != nil || !subscriptionCoversAnyGroup(candidate, targets) {
+			continue
+		}
+		if err := s.userSubRepo.Delete(ctx, candidate.ID); err != nil {
+			return nil, false, fmt.Errorf("close previous subscription %d: %w", candidate.ID, err)
+		}
+	}
+	// ListByUserID normally includes the row we matched, but keep the explicit
+	// previous row as a guard for repository implementations that filter it.
+	if previous.ID > 0 && previous.DeletedAt == nil {
+		if err := s.userSubRepo.Delete(ctx, previous.ID); err != nil {
+			return nil, false, fmt.Errorf("close previous subscription: %w", err)
+		}
+	}
+	sub, err := s.createSubscription(ctx, input)
+	if err != nil {
+		return nil, false, err
+	}
+	for groupID := range targets {
+		s.maybeInvalidateAssignmentCaches(input.UserID, groupID, deferCacheInvalidation)
+	}
+	return sub, false, nil
+}
+
+func subscriptionCoversAnyGroup(sub *UserSubscription, targets map[int64]struct{}) bool {
+	if sub == nil {
+		return false
+	}
+	for groupID := range targets {
+		if sub.CanUseGroup(groupID) {
+			return true
+		}
+	}
+	return false
 }
 
 // findOverlappingSubscription returns an active subscription that already grants
