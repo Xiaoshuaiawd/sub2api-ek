@@ -947,6 +947,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 	wasOveragesEnabled := account.IsOveragesEnabled()
+	wasAPIKey := account.Type == AccountTypeAPIKey
 
 	if input.Name != "" {
 		account.Name = input.Name
@@ -964,6 +965,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// 全对象 PUT 编辑时不会再带回 token，避免覆盖时清空已有凭证。
 		if account.IsGateway() {
 			account.Credentials = mergeGatewayCredentials(account.Credentials, input.Credentials)
+		} else if wasAPIKey && account.Type == AccountTypeAPIKey {
+			account.Credentials = MergePreservingAPIKeyBaseURLs(account.Platform, account.Credentials, input.Credentials)
 		} else {
 			account.Credentials = MergePreservingSensitiveCreds(account.Credentials, input.Credentials)
 		}

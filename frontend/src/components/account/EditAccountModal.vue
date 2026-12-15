@@ -4048,7 +4048,7 @@
 
 <script setup lang="ts">
 import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
-import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, readGeminiUpstreamProtocol, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
+import { emptyGeminiProtocolURLs, readGeminiUpstreamProtocol, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
 
 import UpstreamCostGuardCard from './UpstreamCostGuardCard.vue'
 import { listPlatforms, platformDisplayName } from '@/constants/platformCatalog'
@@ -4432,6 +4432,7 @@ const submitting = ref(false)
 const geminiUpstreamProtocol = ref<GeminiUpstreamProtocol>('gemini')
 const geminiUpstreamURLs = ref(emptyGeminiProtocolURLs())
 const editBaseUrl = ref('https://api.anthropic.com')
+const geminiFormSnapshot = ref('')
 const editApiKey = ref('')
 const prismBrowserEnabled = ref(false)
 const prismSupportedModels = ['gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-luna']
@@ -5958,6 +5959,11 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       }
     }
     editBaseUrl.value = ''
+    geminiFormSnapshot.value = JSON.stringify({
+      protocol: geminiUpstreamProtocol.value,
+      urls: geminiUpstreamURLs.value,
+      baseUrl: editBaseUrl.value.trim()
+    })
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -7030,7 +7036,28 @@ const handleSubmit = async () => {
         editingAccount.value.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,
         explicitCacheUpstreamMaxTTL.value
       )
-      if (editingAccount.value.platform === 'gemini') applyGeminiUpstreamProtocol(newCredentials, geminiUpstreamProtocol.value, geminiUpstreamURLs.value, editBaseUrl.value)
+      if (editingAccount.value.platform === 'gemini') {
+        const geminiCurrent = JSON.stringify({
+          protocol: geminiUpstreamProtocol.value,
+          urls: geminiUpstreamURLs.value,
+          baseUrl: editBaseUrl.value.trim()
+        })
+        if (geminiCurrent !== geminiFormSnapshot.value) {
+          const protocol = geminiUpstreamProtocol.value
+          const baseURL = editBaseUrl.value.trim()
+          const trimmedURLs = Object.entries(geminiUpstreamURLs.value)
+            .map(([key, value]) => [key, value.trim()] as const)
+            .filter(([, value]) => value !== '')
+          newCredentials.api_protocol = protocol
+          delete newCredentials.api_base_urls
+          delete newCredentials.base_url
+          if (protocol === 'adaptive') {
+            if (trimmedURLs.length > 0) newCredentials.api_base_urls = Object.fromEntries(trimmedURLs)
+          } else if (baseURL) {
+            newCredentials.base_url = baseURL
+          }
+        }
+      }
 
       // Add custom error codes if enabled
       if (customErrorCodesEnabled.value) {
