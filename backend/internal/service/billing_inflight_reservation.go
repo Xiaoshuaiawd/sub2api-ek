@@ -545,13 +545,16 @@ func inflightBillingModelCandidates(ctx context.Context, deps inflightEstimateDe
 	return primary, fallbacks, upstreamInput
 }
 
-func (d inflightEstimateDeps) baseRate(ctx context.Context, apiKey *APIKey) float64 {
+func (d inflightEstimateDeps) baseRate(ctx context.Context, apiKey *APIKey, subscriptionQuota bool) float64 {
 	rate := 1.0
 	if d.cfg != nil && d.cfg.Default.RateMultiplier > 0 {
 		rate = d.cfg.Default.RateMultiplier
 	}
 	if apiKey != nil && apiKey.GroupID != nil && apiKey.Group != nil {
 		rate = apiKey.Group.RateMultiplier
+		if subscriptionQuota {
+			rate = apiKey.Group.SubscriptionBillingRateMultiplier()
+		}
 		if d.userGroupRate != nil && apiKey.User != nil {
 			rate = d.userGroupRate(ctx, apiKey.User.ID, *apiKey.GroupID, rate)
 		}
@@ -721,7 +724,7 @@ func (d inflightEstimateDeps) estimateBase(ctx context.Context, apiKey *APIKey, 
 		return 0, false
 	}
 	if req.DeepseekTool != nil {
-		cost, err := d.billing.calculateDeepseekToolCost(ctx, d.resolver, apiKey, *req.DeepseekTool, d.baseRate(ctx, apiKey))
+		cost, err := d.billing.calculateDeepseekToolCost(ctx, d.resolver, apiKey, *req.DeepseekTool, d.baseRate(ctx, apiKey, req.SubscriptionQuota))
 		if err != nil {
 			return 0, false
 		}
@@ -731,7 +734,7 @@ func (d inflightEstimateDeps) estimateBase(ctx context.Context, apiKey *APIKey, 
 		// 非计量请求（媒体状态查询、custom-voices 等）：无需预留，也不算「无法定价」。
 		return 0, true
 	}
-	textRate, imageRate := computePeakAwareMultipliers(apiKey, d.baseRate(ctx, apiKey), timezone.Now())
+	textRate, imageRate := computePeakAwareMultipliers(apiKey, d.baseRate(ctx, apiKey, req.SubscriptionQuota), timezone.Now())
 	if textRate <= 0 && imageRate <= 0 {
 		// 免费分组：不计费，也无需预留。
 		return 0, true

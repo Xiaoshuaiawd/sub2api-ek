@@ -60,6 +60,10 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 	if strings.TrimSpace(originalModel) == "" {
 		return nil, rejectGatewayRequest(c, writeResponsesError, "model is required", fmt.Errorf("missing model in request"))
 	}
+	responseModel := originalModel
+	if len(responseModelOverride) > 0 && strings.TrimSpace(responseModelOverride[0]) != "" {
+		responseModel = strings.TrimSpace(responseModelOverride[0])
+	}
 	clientStream := responsesReq.Stream
 
 	// 3. Convert Responses → Anthropic
@@ -144,9 +148,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaNativeAnthropic(
 	}
 
 	if clientStream {
-		return s.handleResponsesStreamingFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping, account)
+		return s.handleResponsesStreamingFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping, account)
 	}
-	return s.handleResponsesBufferedFromNativeAnthropic(resp, c, originalModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping, account)
+	return s.handleResponsesBufferedFromNativeAnthropic(resp, c, responseModel, billingModel, upstreamModel, reasoningEffort, startTime, clientToolMapping, account)
 }
 
 // handleResponsesBufferedFromNativeAnthropic reads Anthropic SSE events, assembles

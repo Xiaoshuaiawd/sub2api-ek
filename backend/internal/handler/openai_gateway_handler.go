@@ -1436,7 +1436,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
-			return h.gatewayService.Forward(rpmAdmission.forwardContext(forwardCtx, account), c, account, attemptBody)
+			forwardCtx = rpmAdmission.forwardContext(forwardCtx, account)
+			if channelMapping.Mapped {
+				return h.gatewayService.ForwardWithOriginalModel(forwardCtx, c, account, attemptBody, reqModel)
+			}
+			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
 		}()
 		if service.IsUpstreamModerationDenied(err) {
 			return

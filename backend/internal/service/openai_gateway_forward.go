@@ -95,6 +95,16 @@ func prismBrowserResponsesURL(baseURL string) string {
 
 // Forward forwards request to OpenAI API
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, resultErr error) {
+	return s.forwardEntry(ctx, c, account, body, "")
+}
+
+// ForwardWithOriginalModel preserves the client model when channel mapping
+// has already rewritten the request body before this account attempt.
+func (s *OpenAIGatewayService) ForwardWithOriginalModel(ctx context.Context, c *gin.Context, account *Account, body []byte, originalModel string) (result *OpenAIForwardResult, resultErr error) {
+	return s.forwardEntry(ctx, c, account, body, strings.TrimSpace(originalModel))
+}
+
+func (s *OpenAIGatewayService) forwardEntry(ctx context.Context, c *gin.Context, account *Account, body []byte, clientModel string) (result *OpenAIForwardResult, resultErr error) {
 	if err := account.ValidateInitialProxy(); err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -341,7 +351,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		view := newOpenAIRequestView(body)
 		SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
 		return s.forwardOpenAIPassthrough(ctx, c, account, body, body, view.Model, false,
-			extractOpenAIReasoningEffortFromBody(body, view.Model), view.Stream, startTime, view.Model)
+			extractOpenAIReasoningEffortFromBody(body, view.Model), view.Stream, startTime, firstNonEmpty(clientModel, view.Model))
 	}
 
 	normalizedBody, normalized, err := normalizeOpenAICodexCompactReasoningEffortForAccount(c, account, body)
@@ -467,6 +477,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	rememberOpenCodeInboundSessionFromView(c, requestView)
 	reqModel, reqStream, promptCacheKey := requestView.Model, requestView.Stream, requestView.PromptCacheKey
 	originalModel := reqModel
+	if clientModel != "" {
+		originalModel = clientModel
+	}
 
 	if account.Platform == PlatformGrok {
 		return s.forwardGrokResponsesWithResponseModel(ctx, c, account, body, reqModel, originalModel, reqStream, startTime)
@@ -495,7 +508,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		{
 			requestView = newOpenAIRequestView(body)
 			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			originalModel = reqModel
+			if clientModel == "" {
+				originalModel = reqModel
+			}
 		}
 	}
 
@@ -529,7 +544,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			originalBody = normalizedReasoningBody
 			requestView = newOpenAIRequestView(normalizedReasoningBody)
 			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			originalModel = reqModel
+			if clientModel == "" {
+				originalModel = reqModel
+			}
 		}
 		sanitizedBody, changed, sanitizeErr := sanitizeOpenAIResponsesInputItemIDsWithInput(body, requestView.Input)
 		if sanitizeErr != nil {
@@ -540,7 +557,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			originalBody = sanitizedBody
 			requestView = newOpenAIRequestView(sanitizedBody)
 			reqModel, reqStream, promptCacheKey = requestView.Model, requestView.Stream, requestView.PromptCacheKey
-			originalModel = reqModel
+			if clientModel == "" {
+				originalModel = reqModel
+			}
 		}
 	}
 
