@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 )
 
 type openAIModelsReadPolicy uint8
@@ -189,6 +190,7 @@ func standardOpenAIModelsBody(body []byte, fromManifest bool) ([]byte, error) {
 		if len(entry["owned_by"]) == 0 || string(entry["owned_by"]) == "null" {
 			entry["owned_by"] = json.RawMessage(`"openai"`)
 		}
+		applyStandardOpenAIModelMetadata(entry, id)
 		encoded, err := json.Marshal(entry)
 		if err != nil {
 			return nil, err
@@ -199,6 +201,68 @@ func standardOpenAIModelsBody(body []byte, fromManifest bool) ([]byte, error) {
 		Object string            `json:"object"`
 		Data   []json.RawMessage `json:"data"`
 	}{Object: "list", Data: models})
+}
+
+// canonicalOpenAIModelMetadata resolves a model ID to the bundled OpenAI
+// catalog entry, accepting the dated/compact alias spellings used by Codex
+// clients. Unknown upstream/custom models intentionally return false.
+func canonicalOpenAIModelMetadata(modelID string) (openai.Model, bool) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return openai.Model{}, false
+	}
+	candidates := []string{
+		modelID,
+		canonicalizeOpenAIModelAliasSpelling(modelID),
+	}
+	if base := normalizeOpenAIGPT63Model(modelID); base != "" {
+		candidates = append(candidates, base)
+	}
+	if base := normalizeOpenAIGPT62Model(modelID); base != "" {
+		candidates = append(candidates, base)
+	}
+	for _, candidate := range candidates {
+		if metadata, ok := openai.LookupDefaultModel(candidate); ok {
+			return metadata, true
+		}
+	}
+	return openai.Model{}, false
+}
+
+// applyStandardOpenAIModelMetadata keeps the public /v1/models catalog stable
+// across upstreams. Providers disagree on display_name casing and usually omit
+// the local reasoning_efforts extension; fill those from the canonical catalog
+// while preserving explicitly supplied custom metadata.
+func applyStandardOpenAIModelMetadata(entry map[string]json.RawMessage, id string) {
+	if entry == nil {
+		return
+	}
+	canonical, ok := canonicalOpenAIModelMetadata(id)
+	if !ok {
+		return
+	}
+	var displayName string
+	hasDisplayName := json.Unmarshal(entry["display_name"], &displayName) == nil &&
+		strings.TrimSpace(displayName) != ""
+	if canonical.DisplayName != "" &&
+		(!hasDisplayName || strings.EqualFold(strings.TrimSpace(displayName), id)) {
+		entry["display_name"], _ = json.Marshal(canonical.DisplayName)
+	}
+	if len(canonical.ReasoningEfforts) > 0 {
+		var current []string
+		hasReasoning := json.Unmarshal(entry["reasoning_efforts"], &current) == nil
+		usable := false
+		for _, effort := range current {
+			effort = strings.TrimSpace(effort)
+			if effort != "" && !strings.EqualFold(effort, "none") {
+				usable = true
+				break
+			}
+		}
+		if !hasReasoning || !usable {
+			entry["reasoning_efforts"], _ = json.Marshal(canonical.ReasoningEfforts)
+		}
+	}
 }
 
 // projectAccountModelsBody projects upstream entries to public names before

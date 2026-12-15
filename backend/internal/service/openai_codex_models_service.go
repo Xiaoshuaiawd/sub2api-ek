@@ -211,6 +211,11 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 	if err != nil {
 		return fmt.Errorf("merge group configured Codex models: %w", err)
 	}
+	body, normalized, err := normalizeCodexModelsManifestMetadata(body)
+	if err != nil {
+		return fmt.Errorf("normalize Codex models metadata: %w", err)
+	}
+	changed = changed || normalized
 	if group.CodexModelsManifestConfig.Enabled && group.ModelAllowlistEnabled() {
 		body, err = orderPinnedCodexModelsBySelection(body, group.ModelAllowlist)
 		if err != nil {
@@ -1633,6 +1638,142 @@ func mergeConfiguredCodexModelsManifest(
 	return mergedBody, true, nil
 }
 
+// codexReasoningLevelsNeedCanonical reports whether a manifest entry lacks a
+// usable reasoning-level list. Some upstreams advertise only "none" (or omit
+// the field entirely) for models that support configurable reasoning; Codex CLI
+// then hides the effort picker.
+func codexReasoningLevelsNeedCanonical(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return true
+	}
+	var levels []struct {
+		Effort string `json:"effort"`
+	}
+	if err := json.Unmarshal(raw, &levels); err != nil || len(levels) == 0 {
+		return true
+	}
+	for _, level := range levels {
+		effort := strings.TrimSpace(level.Effort)
+		if effort != "" && !strings.EqualFold(effort, "none") {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeCodexModelsManifestMetadata keeps the Codex manifest's public model
+// metadata stable across upstreams. Upstream manifests sometimes return the
+// lowercase model ID as display_name and omit useful reasoning levels (for
+// example gpt-6.3-astra with only "none"), which hides the reasoning selector
+// in Codex CLI. Canonical OpenAI models borrow display_name and reasoning
+// levels from the local catalog; explicit custom display names and working
+// provider reasoning levels are preserved.
+func normalizeCodexModelsManifestMetadata(body []byte) ([]byte, bool, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, false, err
+	}
+	var models []json.RawMessage
+	if err := json.Unmarshal(envelope["models"], &models); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	for i, rawModel := range models {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rawModel, &fields); err != nil || fields == nil {
+			continue
+		}
+		var slug string
+		if err := json.Unmarshal(fields["slug"], &slug); err != nil {
+			continue
+		}
+		slug = strings.TrimSpace(slug)
+		if slug == "" {
+			continue
+		}
+		canonical, ok := canonicalOpenAIModelMetadata(slug)
+		if !ok {
+			continue
+		}
+		entryChanged := false
+
+		var displayName string
+		hasDisplayName := json.Unmarshal(fields["display_name"], &displayName) == nil &&
+			strings.TrimSpace(displayName) != ""
+		if canonical.DisplayName != "" &&
+			(!hasDisplayName || strings.EqualFold(strings.TrimSpace(displayName), slug)) {
+			encoded, err := json.Marshal(canonical.DisplayName)
+			if err != nil {
+				return nil, false, err
+			}
+			if !bytes.Equal(bytes.TrimSpace(fields["display_name"]), encoded) {
+				fields["display_name"] = encoded
+				entryChanged = true
+			}
+		}
+
+		descriptor := newConfiguredCodexModelDescriptor(canonical.ID)
+		if len(descriptor.SupportedReasoningLevels) > 0 &&
+			codexReasoningLevelsNeedCanonical(fields["supported_reasoning_levels"]) {
+			hasRealLevel := false
+			for _, level := range descriptor.SupportedReasoningLevels {
+				effort := strings.TrimSpace(level.Effort)
+				if effort != "" && !strings.EqualFold(effort, "none") {
+					hasRealLevel = true
+					break
+				}
+			}
+			if hasRealLevel {
+				encoded, err := json.Marshal(descriptor.SupportedReasoningLevels)
+				if err != nil {
+					return nil, false, err
+				}
+				if !bytes.Equal(bytes.TrimSpace(fields["supported_reasoning_levels"]), encoded) {
+					fields["supported_reasoning_levels"] = encoded
+					entryChanged = true
+				}
+				if descriptor.DefaultReasoningLevel != nil {
+					var currentDefault string
+					defaultUsable := json.Unmarshal(fields["default_reasoning_level"], &currentDefault) == nil &&
+						strings.TrimSpace(currentDefault) != "" &&
+						!strings.EqualFold(strings.TrimSpace(currentDefault), "none")
+					if !defaultUsable {
+						encodedDefault, err := json.Marshal(*descriptor.DefaultReasoningLevel)
+						if err != nil {
+							return nil, false, err
+						}
+						if !bytes.Equal(bytes.TrimSpace(fields["default_reasoning_level"]), encodedDefault) {
+							fields["default_reasoning_level"] = encodedDefault
+							entryChanged = true
+						}
+					}
+				}
+			}
+		}
+
+		if !entryChanged {
+			continue
+		}
+		encoded, err := json.Marshal(fields)
+		if err != nil {
+			return nil, false, err
+		}
+		models[i] = encoded
+		changed = true
+	}
+	if !changed {
+		return body, false, nil
+	}
+	rawModels, err := json.Marshal(models)
+	if err != nil {
+		return nil, false, err
+	}
+	envelope["models"] = rawModels
+	normalized, err := json.Marshal(envelope)
+	return normalized, true, err
+}
+
 // codexModelHidden reports whether a manifest entry is hidden from the picker.
 func codexModelHidden(rawModel json.RawMessage) bool {
 	var descriptor struct {
@@ -2611,6 +2752,10 @@ func (s *OpenAIGatewayService) CompleteAPIKeyCodexModelsManifestForClient(manife
 		return err
 	}
 	body, err = adjustAPIKeyCodexModelsManifest(body, account)
+	if err != nil {
+		return err
+	}
+	body, _, err = normalizeCodexModelsManifestMetadata(body)
 	if err != nil {
 		return err
 	}

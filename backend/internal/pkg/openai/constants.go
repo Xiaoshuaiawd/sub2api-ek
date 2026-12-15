@@ -44,6 +44,20 @@ var DefaultModels = []Model{
 	{ID: "gpt-image-2.6-sunburst", Object: "model", Created: 1793836800, OwnedBy: "openai", Type: "model", DisplayName: "GPT Image 2.6 Sunburst"},
 }
 
+// LookupDefaultModel returns the canonical catalog entry for an exact model ID.
+func LookupDefaultModel(modelID string) (Model, bool) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return Model{}, false
+	}
+	for _, model := range DefaultModels {
+		if model.ID == modelID {
+			return model, true
+		}
+	}
+	return Model{}, false
+}
+
 // DefaultModelIDs returns the default model ID list
 func DefaultModelIDs() []string {
 	ids := make([]string, len(DefaultModels))
