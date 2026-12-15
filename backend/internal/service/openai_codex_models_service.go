@@ -165,6 +165,10 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 	if err != nil {
 		return nil, false, fmt.Errorf("build group configured Codex models: %w", err)
 	}
+	body, _, err = normalizeCodexModelsManifestMetadata(body)
+	if err != nil {
+		return nil, false, fmt.Errorf("normalize group configured Codex models: %w", err)
+	}
 	manifest := &OpenAIModelsResponse{
 		Body: body,
 		ETag: codexModelsManifestBodyETag(body),
