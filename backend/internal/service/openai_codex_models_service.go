@@ -1666,6 +1666,45 @@ func codexReasoningLevelsNeedCanonical(raw json.RawMessage) bool {
 	return true
 }
 
+// codexServiceTiersNeedCanonical reports whether a manifest entry has no usable
+// service tier list. Some upstream snapshots return service_tiers: [] even when
+// the model officially supports Fast priority processing.
+func codexServiceTiersNeedCanonical(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return true
+	}
+	var tiers []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &tiers); err != nil || len(tiers) == 0 {
+		return true
+	}
+	for _, tier := range tiers {
+		if strings.TrimSpace(tier.ID) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func codexStringListEmpty(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return true
+	}
+	var values []string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return true
+	}
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // normalizeCodexModelsManifestMetadata keeps the Codex manifest's public model
 // metadata stable across upstreams. Upstream manifests sometimes return the
 // lowercase model ID as display_name and omit useful reasoning levels (for
@@ -1718,6 +1757,24 @@ func normalizeCodexModelsManifestMetadata(body []byte) ([]byte, bool, error) {
 		}
 
 		descriptor := newConfiguredCodexModelDescriptor(canonical.ID)
+		if codexServiceTiersNeedCanonical(fields["service_tiers"]) && len(descriptor.ServiceTiers) > 0 {
+			encoded, err := json.Marshal(descriptor.ServiceTiers)
+			if err != nil {
+				return nil, false, err
+			}
+			if !bytes.Equal(bytes.TrimSpace(fields["service_tiers"]), encoded) {
+				fields["service_tiers"] = encoded
+				entryChanged = true
+			}
+		}
+		if codexStringListEmpty(fields["additional_speed_tiers"]) && len(descriptor.AdditionalSpeedTiers) > 0 {
+			encoded, err := json.Marshal(descriptor.AdditionalSpeedTiers)
+			if err != nil {
+				return nil, false, err
+			}
+			fields["additional_speed_tiers"] = encoded
+			entryChanged = true
+		}
 		if len(descriptor.SupportedReasoningLevels) > 0 &&
 			codexReasoningLevelsNeedCanonical(fields["supported_reasoning_levels"]) {
 			hasRealLevel := false
